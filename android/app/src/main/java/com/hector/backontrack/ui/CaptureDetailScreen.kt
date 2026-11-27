@@ -722,19 +722,38 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
                     QaThread(turns, transcribing, thinking, aiProvider)
                 } else if (draft != null) {
                     // 直接就能改，不用先点「编辑」——多一步按钮只是碍事
+                    // 清单：方框和圆点是画在编辑框背后的，正文里存的是 Markdown（见 ListText.kt）
+                    val dim = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    val listLook = remember(dim) { ListVisualTransformation(dim) }
+                    val layoutNow = rememberUpdatedState(textLayout)
+                    val draftNow = rememberUpdatedState(draft)
+                    val textNow = rememberUpdatedState(draft?.text.orEmpty())
                     BasicTextField(
                         value = draft!!,
                         onValueChange = { new ->
-                            draft?.let { history.onEdit(it, new) }
-                            draft = new
+                            // 清单项末尾回车自动接下一项；空项上回车退出清单
+                            val fixed = draft?.let { continueList(it, new) } ?: new
+                            draft?.let { history.onEdit(it, fixed) }
+                            draft = fixed
                         },
                         textStyle = MaterialTheme.typography.bodyLarge.copy(
                             color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        visualTransformation = listLook,
                         onTextLayout = { textLayout = it },
                         modifier = Modifier.fillMaxWidth()
                             .bringIntoViewRequester(cursorBringer)
-                            .onFocusChanged { editorFocused = it.isFocused },
+                            .onFocusChanged { editorFocused = it.isFocused }
+                            .drawListMarkers(
+                                layoutNow, textNow,
+                                box = MaterialTheme.colorScheme.onSurfaceVariant,
+                                checkedFill = MaterialTheme.colorScheme.primary,
+                                checkMark = MaterialTheme.colorScheme.onPrimary,
+                            )
+                            .tapToToggleChecks(layoutNow, draftNow) { toggled ->
+                                draft?.let { history.checkpoint(it) }
+                                draft = toggled
+                            },
                     )
                     // 日记落款。只是显示，不写进正文 —— 写进去的话
                     // 重新处理一次就会多出第二行落款
@@ -954,6 +973,17 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
                     }
                     // 打字的时候说话键让开：它浮在最下面，键盘一顶上来正好压在光标那几行上。
                     // 想接着说话，收起键盘就回来了
+                    // 打字时键盘上方：把这一行变成清单方框 / 圆点
+                    if (imeVisible && editorFocused && !recording && draft != null) {
+                        ListToolbar(
+                            onCheck = {
+                                draft?.let { history.checkpoint(it); draft = toggleListKind(it, ListKind.Check) }
+                            },
+                            onBullet = {
+                                draft?.let { history.checkpoint(it); draft = toggleListKind(it, ListKind.Bullet) }
+                            },
+                        )
+                    }
                     if (!imeVisible || recording) TalkButtonWithSlide(
                         recording = recording,
                         // 提问笔记从不锁按钮：它的等待全在对话里显示

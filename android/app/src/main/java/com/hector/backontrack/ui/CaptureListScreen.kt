@@ -615,7 +615,8 @@ private fun CaptureCard(
             }
             (capture.correctedText ?: capture.finalText)?.let {
                 Spacer(Modifier.height(6.dp))
-                Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                // 清单的 Markdown 标记换成看得懂的样子，不露出方括号
+                Text(listPreview(it), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
             }
         }
     }
