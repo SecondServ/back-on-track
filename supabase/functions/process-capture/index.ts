@@ -10,7 +10,7 @@
 import { analyze } from "../_shared/analysis.ts";
 import { transcribe, type AsrProvider } from "../_shared/asr.ts";
 import { asrHint, loadProfile, profileForLLM, routeOf } from "../_shared/profile.ts";
-import { inBackground, scanTerms } from "../_shared/terms.ts";
+import { inBackground, SCAN_KINDS, scanTerms } from "../_shared/terms.ts";
 import { planReminders } from "../_shared/reminders.ts";
 import { dateLabel, formatMeal, localDateIso } from "../_shared/meal.ts";
 import type { MealEntry } from "../_shared/meal.ts";
@@ -136,8 +136,8 @@ Deno.serve(async (req) => {
       );
     }
 
-    // 日记：后台扫一遍人名、地名、少见词，放进「名词校对」等他确认。不拖慢这次保存
-    if (a.kind === "diary") {
+    // 日记、备忘、灵感、选题：后台扫一遍人名、地名、少见词，放进通讯录等他确认。不拖慢这次保存
+    if (SCAN_KINDS.includes(a.kind)) {
       inBackground(scanTerms({
         supaUrl: SUPA_URL, headers: H, userId: user.id, captureId: capture_id,
         text: a.corrected_text, profile, route: routeOf(profile),

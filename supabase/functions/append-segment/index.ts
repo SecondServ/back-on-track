@@ -7,7 +7,7 @@
 import { cleanText } from "../_shared/analysis.ts";
 import { transcribe, type AsrProvider } from "../_shared/asr.ts";
 import { asrHint, loadProfile, profileForLLM, routeOf } from "../_shared/profile.ts";
-import { inBackground, scanTerms } from "../_shared/terms.ts";
+import { inBackground, SCAN_KINDS, scanTerms } from "../_shared/terms.ts";
 
 const SUPA_URL = Deno.env.get("SUPABASE_URL")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -66,11 +66,11 @@ Deno.serve(async (req) => {
     const cleaned = await cleanText(raw, profileForLLM(profile), routeOf(profile));
     await patchSegment({ final_text: raw, corrected_text: cleaned, asr_status: "done" });
 
-    // 往日记里追加的这一段也扫一遍名词。后台跑，不耽误把文字交还给客户端
+    // 往日记、备忘这些里追加的这一段也扫一遍名词。后台跑，不耽误把文字交还给客户端
     const kr = await fetch(
       `${SUPA_URL}/rest/v1/captures?id=eq.${capture_id}&select=kind`, { headers: H });
     const [cap] = kr.ok ? await kr.json() : [];
-    if (cap?.kind === "diary") {
+    if (SCAN_KINDS.includes(cap?.kind)) {
       inBackground(scanTerms({
         supaUrl: SUPA_URL, headers: H, userId: user.id, captureId: capture_id,
         text: cleaned, profile, route: routeOf(profile),

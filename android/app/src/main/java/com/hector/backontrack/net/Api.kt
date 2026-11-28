@@ -426,7 +426,11 @@ object Api {
      * 刻意排除 kind=task —— 待办只该出现在待办页，混在记录里会把真正想回看的
      * 灵感和笔记淹掉。这些语音本身没丢：从待办点进去就能回到原始录音和转录。
      */
-    suspend fun listCaptures(limit: Int = 50, newestFirst: Boolean = true): List<Capture> =
+    // 以前是 limit=50：所有分类混在一起取最新 50 条，再在手机上按分类筛。
+    // 最近饮食、提问记得多，50 条里只剩两篇日记，更早的日记就「消失」了。
+    // 自用的量全拉下来也只有几 MB，不值得为此分页。
+    // 1000 是 Supabase 单次查询的默认上限，写更大也只会给 1000 —— 真攒到那么多再分页
+    suspend fun listCaptures(limit: Int = 1000, newestFirst: Boolean = true): List<Capture> =
         parseCaptures(request("/rest/v1/captures?select=$CAPTURE_FIELDS" +
             // 分析失败的也要放行：kind=task 但一条待办都没生成的记录，
             // 「记录」里被 kind 过滤掉、「待办」里又没有，会彻底消失在缝里
@@ -494,17 +498,18 @@ object Api {
                 .put("confirmed_at", isoNow()).toString().toByteArray())
     }
 
-    /** 扫一批还没扫过的旧日记。调用方循环调，直到 remaining 为 0 */
+    /** 扫一批还没扫过的旧记录。调用方循环调，直到 remaining 为 0 */
     suspend fun scanOldDiaries(): ScanProgress {
         val o = JSONObject(request("/functions/v1/scan-terms", "POST", "{}".toByteArray()))
         return ScanProgress(o.optInt("scanned"), o.optInt("failed"),
             o.optInt("found"), o.optInt("remaining"))
     }
 
-    /** 还有几篇日记没扫过名词 */
+    /** 还有几条记录没扫过名词（跟服务端 SCAN_KINDS 是同一组：日记、备忘、灵感、选题、待分类） */
     suspend fun countUnscannedDiaries(): Int {
         val arr = JSONArray(request(
-            "/rest/v1/captures?kind=eq.diary&terms_scanned_at=is.null&select=id&limit=1000", "GET"))
+            "/rest/v1/captures?kind=in.(diary,memo,idea,content,inbox)&deleted_at=is.null" +
+                "&terms_scanned_at=is.null&select=id&limit=1000", "GET"))
         return arr.length()
     }
 

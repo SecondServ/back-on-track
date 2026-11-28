@@ -80,7 +80,7 @@ fun SettingsScreen(
                     val n = pendingTerms ?: 0
                     Text(
                         if (n > 0) "有 $n 个词等你确认"
-                        else "你生活里的人、地方和事物。AI 从日记里挑，你来确认",
+                        else "你生活里的人、地方和事物。AI 从你的记录里挑，你来确认",
                         color = if (n > 0) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                     )

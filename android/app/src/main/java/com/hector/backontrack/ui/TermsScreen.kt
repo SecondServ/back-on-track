@@ -178,7 +178,7 @@ fun TermsScreen(onBack: () -> Unit) {
                 .padding(horizontal = 16.dp).padding(bottom = 32.dp),
         ) {
             Text(
-                "你生活里的人、地方和事物。AI 从日记里挑出来，你确认写法、补上全名和关系。" +
+                "你生活里的人、地方和事物。AI 从日记、备忘、灵感和选题里挑出来，你确认写法、补上全名和关系。" +
                     "转写时 AI 会参考这份通讯录，按上下文分辨说的是谁 —— 不会把同音的硬改成一个。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -203,7 +203,7 @@ fun TermsScreen(onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(8.dp))
             if (pending.isEmpty()) {
-                Text("没有要确认的。写了新日记之后，这里会自己冒出来",
+                Text("没有要确认的。记了新的日记、备忘、灵感之后，这里会自己冒出来",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -303,7 +303,7 @@ private fun ScanCard(unscanned: Int?, scanning: Boolean, total: Int, note: Strin
             when {
                 scanning -> {
                     val done = (total - unscanned).coerceAtLeast(0)
-                    Text("正在扫以前的日记… $done / $total 篇",
+                    Text("正在扫以前的记录… $done / $total 条",
                         style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(
@@ -317,13 +317,13 @@ private fun ScanCard(unscanned: Int?, scanning: Boolean, total: Int, note: Strin
                             color = MaterialTheme.colorScheme.error)
                         Spacer(Modifier.height(6.dp))
                     }
-                    Text("还有 $unscanned 篇以前的日记没扫过",
+                    Text("还有 $unscanned 条以前的记录没扫过",
                         style = MaterialTheme.typography.bodyMedium)
-                    Text("只往通讯录里加待确认的词，日记原文一个字都不改。扫过的不会重复扫",
+                    Text("日记、备忘、灵感、选题都会扫。只往通讯录里加待确认的词，原文一个字都不改，扫过的不会重复扫",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(8.dp))
-                    FilledTonalButton(onClick = onScan) { Text("扫描以前的日记") }
+                    FilledTonalButton(onClick = onScan) { Text("扫描以前的记录") }
                 }
                 else -> Text(note ?: "", style = MaterialTheme.typography.bodyMedium)
             }
@@ -406,12 +406,12 @@ private fun PendingCard(
             // 日记里实际写成的样子。只有一处就是一句话；好几处就列出来，点哪个能把它拆出去
             if (single && g.variants.isNotEmpty()) {
                 Spacer(Modifier.height(2.dp))
-                Text("日记里写的是「${g.variants.first()}」，AI 猜是「${g.term}」",
+                Text("原文写的是「${g.variants.first()}」，AI 猜是「${g.term}」",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.tertiary)
             } else if (g.variants.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
-                Text("日记里写成了这几种，AI 觉得都是「${g.term}」。哪个不是，点它拆出去单独看：",
+                Text("原文里写成了这几种，AI 觉得都是「${g.term}」。哪个不是，点它拆出去单独看：",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.tertiary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -422,7 +422,7 @@ private fun PendingCard(
             }
             g.detail()?.let {
                 Spacer(Modifier.height(2.dp))
-                Text(if (g.relationIsGuess) "AI 从日记里看到：$it" else it,
+                Text(if (g.relationIsGuess) "AI 从原文里看到：$it" else it,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
