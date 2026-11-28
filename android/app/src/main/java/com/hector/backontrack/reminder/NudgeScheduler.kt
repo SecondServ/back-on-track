@@ -13,23 +13,28 @@ import com.hector.backontrack.MainActivity
 import com.hector.backontrack.R
 import com.hector.backontrack.net.Api
 import com.hector.backontrack.net.Session
+import com.hector.backontrack.net.Task
 import com.hector.backontrack.widget.TasksWidget
 import com.hector.backontrack.widget.WidgetCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 import java.util.Calendar
 
 /**
- * 「还有几件事没做」的定期轻推。
+ * 每日轻推：每天上午 10 点，挑 1~2 条放了很久还没做的待办推一下。
  *
  * 待办和提醒事项是两种东西：设了时间的那些到点会响，而「回国后办张手机卡」
  * 这类没有时间点的，不推一把就会在列表里躺到天荒地老 —— 这正是 PRD 里
  * 「记下来了但不做」那一半痛点。
  *
- * 频率是全局的一个设置。试过给每条待办单独设频率，但那要求语音里能区分
- * 「这件事每天都要做」和「这件事催我勤一点」—— 两句话长得太像，模型分不清，
- * 于是把催促频率当成闹钟提醒来理解。少一个字段，这个歧义就不存在了。
+ * 以前是每隔几天把所有没做完的列成一长串，条数一多反而一条都不看；
+ * 现在每天只推一两条，由数据库挑（最久没推过的优先，轮着来），
+ * 也由数据库记「今天推过了」—— 有好几台手机时，先到点的那台推，别的不再弹。
+ * 挑选规则见 migrations/0027_daily_nudge.sql。
  *
  * 闹钟用不精确的（setAndAllowWhileIdle）：早一小时晚一小时都无所谓，
  * 没必要去占精确闹钟的配额，也更省电。
@@ -48,39 +53,36 @@ object NudgeScheduler {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    /** 按设置的间隔排下一次；设成「关闭」时顺手把已排的撤掉 */
+    /** 排下一次；设成「关闭」时顺手把已排的撤掉 */
     fun schedule(ctx: Context) {
         val am = ctx.getSystemService(AlarmManager::class.java) ?: return
         val pi = pendingIntent(ctx)
-        val days = AppPrefs.nudgeDays(ctx)
-        if (days <= 0) { am.cancel(pi); return }
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextFireAt(ctx, days), pi)
+        if (AppPrefs.nudgePerDay(ctx) <= 0) { am.cancel(pi); return }
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextFireAt(), pi)
     }
 
     fun cancel(ctx: Context) {
         ctx.getSystemService(AlarmManager::class.java)?.cancel(pendingIntent(ctx))
     }
 
-    /**
-     * 下一次推送的时刻：从上一次推送算起隔 days 天的上午 10 点。
-     * 从没推过就从今天算 —— 装上 App 不该等一整个周期才看见第一条。
-     */
-    private fun nextFireAt(ctx: Context, days: Int): Long {
-        val last = AppPrefs.nudgeLastAt(ctx)
+    /** 下一个上午 10 点：今天还没到就今天，过了就明天 */
+    private fun nextFireAt(): Long {
         val cal = Calendar.getInstance().apply {
-            if (last > 0) timeInMillis = last
-            add(Calendar.DAY_OF_YEAR, if (last > 0) days else 1)
             set(Calendar.HOUR_OF_DAY, HOUR)
             set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
         }
-        // 算出来已经过去了（比如很久没开 App），顺延到明天，别立刻弹一条
-        while (cal.timeInMillis <= System.currentTimeMillis()) {
-            cal.add(Calendar.DAY_OF_YEAR, 1)
-        }
+        if (cal.timeInMillis <= System.currentTimeMillis()) cal.add(Calendar.DAY_OF_YEAR, 1)
         return cal.timeInMillis
     }
 
-    internal fun notifyPending(ctx: Context, titles: List<String>) {
+    /** 记下来几天了，算不出就不写 */
+    private fun ageDays(t: Task): Long? = t.createdAt?.let {
+        runCatching {
+            ChronoUnit.DAYS.between(OffsetDateTime.parse(it).toLocalDate(), LocalDate.now())
+        }.getOrNull()
+    }
+
+    internal fun notifyPicked(ctx: Context, tasks: List<Task>) {
         Notifications.ensureChannel(ctx)
         val open = PendingIntent.getActivity(
             ctx, REQUEST,
@@ -88,12 +90,18 @@ object NudgeScheduler {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val body = titles.take(5).joinToString("\n") { "· $it" } +
-            if (titles.size > 5) "\n…还有 ${titles.size - 5} 条" else ""
+        val first = tasks.first()
+        val title = if (tasks.size == 1) {
+            ageDays(first)?.let { "这件事记下来 $it 天了" } ?: "这件事还没做"
+        } else "这 ${tasks.size} 件事还挂着"
+        val body = if (tasks.size == 1) first.title
+        else tasks.joinToString("\n") { t ->
+            "· ${t.title}" + (ageDays(t)?.let { "（$it 天）" } ?: "")
+        }
         val n = Notification.Builder(ctx, Notifications.NUDGE_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("有 ${titles.size} 条待办还没做")
-            .setContentText(titles.first())
+            .setContentTitle(title)
+            .setContentText(if (tasks.size == 1) first.title else tasks.joinToString("、") { it.title })
             .setStyle(Notification.BigTextStyle().bigText(body))
             .setAutoCancel(true)
             .setContentIntent(open)
@@ -104,11 +112,11 @@ object NudgeScheduler {
 }
 
 /**
- * 每天检查一次：哪些待办到了各自的催促周期。
+ * 每天上午 10 点跑一次：请数据库挑今天要推的待办，挑到了就弹通知。
  *
- * 每一步都打日志。它的失败路径全是静默的（没登录、没网、没有到点的待办
- * 都是「什么都不发生」），不打日志的话，"通知没弹" 这件事根本无从查起 ——
- * 这个项目已经在一模一样的坑里栽过一次。
+ * 每一步都打日志。它的失败路径全是静默的（没登录、没网、没有积压的、
+ * 今天别的手机已经推过都是「什么都不发生」），不打日志的话，
+ * "通知没弹" 这件事根本无从查起 —— 这个项目已经在一模一样的坑里栽过一次。
  */
 class NudgeReceiver : BroadcastReceiver() {
 
@@ -120,21 +128,16 @@ class NudgeReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val signedIn = Session.restoreInto(context)
-                Log.i(TAG, "登录态=$signedIn")
-                if (signedIn) {
-                    // 只管「没有闹钟」的那些 —— 设了时间的自己会响，再推一次是打扰
-                    val all = Api.listOpenTasks()
-                    // 每天这一趟本来就要拉待办，顺手让小组件也新鲜一次 ——
+                val perDay = AppPrefs.nudgePerDay(context)
+                Log.i(TAG, "登录态=$signedIn 每天=$perDay")
+                if (signedIn && perDay > 0) {
+                    // 每天这一趟顺手让小组件也新鲜一次 ——
                     // 否则用户不开 App，桌面上那几行会一直是旧的
                     TasksWidget.rebuildCache(context)
                     TasksWidget.refresh(context)
-                    val titles = all.filter { !it.wantsReminder }.map { it.title }
-                    Log.i(TAG, "未完成 ${all.size} 条，其中没设闹钟的 ${titles.size} 条")
-                    if (titles.isNotEmpty()) {
-                        NudgeScheduler.notifyPending(context, titles)
-                        Log.i(TAG, "已发出轻推通知")
-                    }
-                    AppPrefs.setNudgeLastAt(context, System.currentTimeMillis())
+                    val picked = Api.pickNudgeTasks(perDay)
+                    Log.i(TAG, "挑到 ${picked.size} 条（0 = 没有积压的，或今天别的设备推过了）")
+                    if (picked.isNotEmpty()) NudgeScheduler.notifyPicked(context, picked)
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "轻推失败", e)

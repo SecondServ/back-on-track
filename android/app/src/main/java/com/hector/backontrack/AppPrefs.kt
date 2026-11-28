@@ -8,8 +8,8 @@ object AppPrefs {
     private const val KEY_HIDE_DONE = "hide_completed_tasks"
     private const val KEY_SORT_DESC = "capture_sort_desc"
     private const val KEY_PROFILE_PROMPTED = "profile_prompted"
-    private const val KEY_NUDGE_DAYS = "nudge_days"
-    private const val KEY_NUDGE_LAST = "nudge_last_at"
+    /** 旧的「每隔几天」已经弃用，换新 key，免得把 7 天读成「每天推 7 条」 */
+    private const val KEY_NUDGE_COUNT = "nudge_per_day"
     private const val KEY_DEEP_THINK = "deep_think"
     private const val KEY_AI_PROVIDER = "ai_provider"
     private const val KEY_TASK_SORT = "task_sort"
@@ -38,19 +38,14 @@ object AppPrefs {
         prefs(ctx).edit().putBoolean(KEY_PROFILE_PROMPTED, done).apply()
 
     /**
-     * 没设提醒的待办，每隔几天推送一次「还没做完」。0 = 关掉。
-     * 默认 7 天 —— 「记下来了但不做」是 PRD 里的另一半痛点，
-     * 不推一把，没有时间点的待办就会在列表里躺到天荒地老。
+     * 每日轻推每天推几条积压的待办：0 = 关，1 或 2。默认 1。
+     * 「记下来了但不做」是 PRD 里的另一半痛点 —— 没有时间点的待办不推一把，
+     * 就会在列表里躺到天荒地老；但一次推一长串又没人看，所以每天只挑一两条。
      */
-    fun nudgeDays(ctx: Context): Int = prefs(ctx).getInt(KEY_NUDGE_DAYS, 7)
+    fun nudgePerDay(ctx: Context): Int = prefs(ctx).getInt(KEY_NUDGE_COUNT, 1)
 
-    fun setNudgeDays(ctx: Context, days: Int) =
-        prefs(ctx).edit().putInt(KEY_NUDGE_DAYS, days).apply()
-
-    fun nudgeLastAt(ctx: Context): Long = prefs(ctx).getLong(KEY_NUDGE_LAST, 0L)
-
-    fun setNudgeLastAt(ctx: Context, at: Long) =
-        prefs(ctx).edit().putLong(KEY_NUDGE_LAST, at).apply()
+    fun setNudgePerDay(ctx: Context, n: Int) =
+        prefs(ctx).edit().putInt(KEY_NUDGE_COUNT, n).apply()
 
     /**
      * 问问题时让模型多想一会儿。**默认关**：随口一问要的是快，

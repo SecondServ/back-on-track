@@ -28,7 +28,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var hideDone by remember { mutableStateOf(AppPrefs.hideCompletedTasks(context)) }
-    var nudgeDays by remember { mutableIntStateOf(AppPrefs.nudgeDays(context)) }
+    var nudgePerDay by remember { mutableIntStateOf(AppPrefs.nudgePerDay(context)) }
     // null = 还没从服务端读到。读不到就不给点，避免一点就把线路写成默认值
     var route by remember { mutableStateOf<String?>(null) }
     var routeErr by remember { mutableStateOf<String?>(null) }
@@ -163,12 +163,12 @@ fun SettingsScreen(
             )
 
             ListItem(
-                headlineContent = { Text("定期提醒没做完的待办") },
+                headlineContent = { Text("每天推一下积压的待办") },
                 supportingContent = {
                     Text(
-                        if (nudgeDays <= 0) "已关闭"
-                        else "每 $nudgeDays 天推送一次，列出还没做完的待办。" +
-                            "设了闹钟的不在此列 —— 它们自己会响"
+                        if (nudgePerDay <= 0) "已关闭"
+                        else "每天上午 10 点，从记下来超过 7 天还没做的待办里挑 $nudgePerDay 条推给你，" +
+                            "最久没推过的优先，轮着来。循环待办和设了闹钟的不在此列 —— 它们自己会响"
                     )
                 },
             )
@@ -176,12 +176,12 @@ fun SettingsScreen(
                 Modifier.padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                listOf(0 to "关闭", 3 to "3 天", 7 to "7 天", 14 to "14 天").forEach { (d, t) ->
+                listOf(0 to "关闭", 1 to "每天 1 条", 2 to "每天 2 条").forEach { (n, t) ->
                     FilterChip(
-                        selected = nudgeDays == d,
+                        selected = nudgePerDay == n,
                         onClick = {
-                            nudgeDays = d
-                            AppPrefs.setNudgeDays(context, d)
+                            nudgePerDay = n
+                            AppPrefs.setNudgePerDay(context, n)
                             NudgeScheduler.schedule(context)
                         },
                         label = { Text(t) },

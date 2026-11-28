@@ -774,6 +774,19 @@ object Api {
                 "&order=completed_at.desc&limit=200", "GET"))
     }
 
+    /**
+     * 每日轻推：让数据库挑今天要推的 1~2 条积压待办，并当场记下「推过了」。
+     * 今天已经有别的设备推过，就返回空 —— 两台手机不会各弹一遍。
+     * 挑选规则在 migrations/0027_daily_nudge.sql 里。
+     */
+    suspend fun pickNudgeTasks(count: Int): List<Task> {
+        val dayStart = java.time.LocalDate.now()
+            .atStartOfDay(java.time.ZoneId.systemDefault()).toOffsetDateTime().toString()
+        val body = JSONObject().put("p_count", count).put("p_day_start", dayStart)
+        return parseTasks(request("/rest/v1/rpc/pick_nudge_tasks", "POST",
+            body.toString().toByteArray()))
+    }
+
     suspend fun getTask(taskId: String): Task? = parseTasks(request(
         "/rest/v1/tasks?id=eq.$taskId&select=$TASK_FIELDS", "GET")).firstOrNull()
 
