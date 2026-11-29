@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- 只允许连自己的 Supabase、只跑本站的脚本：就算哪天正文里混进了奇怪的东西，也执行不了 -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; connect-src https://zezoyztdjrpymerxjjog.supabase.co; media-src blob:; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1b1c1e" media="(prefers-color-scheme: dark)">
+  <title>Back on Track</title>
+  <link rel="stylesheet" href="style.css?v=1">
+  <script type="module" src="app.js?v=1"></script>
+</head>
+<body>
+  <!-- 登录 -->
+  <main id="login" class="login" hidden>
+    <form id="login-form" class="login-card" autocomplete="on">
+      <h1>Back on Track</h1>
+      <p class="muted">用手机 App 的同一个账号登录</p>
+      <label>邮箱<input name="email" type="email" autocomplete="username" required></label>
+      <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="primary">登录</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </main>
+
+  <!-- 登录后 -->
+  <div id="app" hidden>
+    <header class="topbar">
+      <span class="brand">Back on Track</span>
+      <nav class="tabs">
+        <a href="#/records/all" data-tab="records">记录</a>
+        <a href="#/tasks" data-tab="tasks">待办</a>
+      </nav>
+      <span class="spacer"></span>
+      <span id="who" class="muted small"></span>
+      <button id="logout" class="ghost small">退出</button>
+    </header>
+
+    <!-- 记录：左边列表，右边详情（窄屏上一次只显示一边） -->
+    <section id="records" class="records" hidden>
+      <div class="list-pane">
+        <div class="filters" id="filters" role="tablist"></div>
+        <div class="searchbar">
+          <input id="search" type="search" placeholder="搜索摘要和正文" autocomplete="off">
+          <button id="lock-diary" class="ghost small" hidden>给日记上锁</button>
+        </div>
+        <p id="list-status" class="muted small"></p>
+        <ul id="list" class="list"></ul>
+        <button id="more" class="ghost wide" hidden>加载更多</button>
+      </div>
+      <article id="detail" class="detail-pane">
+        <p class="muted empty-hint">在左边选一条记录</p>
+      </article>
+    </section>
+
+    <!-- 待办 -->
+    <section id="tasks" class="tasks" hidden>
+      <p id="tasks-status" class="muted small"></p>
+      <h2>未完成 <span id="n-open" class="muted"></span></h2>
+      <ul id="tasks-open" class="task-list"></ul>
+      <h2>循环 <span id="n-recur" class="muted"></span></h2>
+      <p class="muted small">循环待办这一版只能看：打卡要让服务端把时间滚到下一次，请先在手机上点。</p>
+      <ul id="tasks-recur" class="task-list"></ul>
+      <h2>最近 30 天完成 <span id="n-done" class="muted"></span></h2>
+      <ul id="tasks-done" class="task-list"></ul>
+    </section>
+  </div>
+
+  <!-- 日记解锁 -->
+  <dialog id="unlock">
+    <form id="unlock-form" method="dialog">
+      <h3>日记已上锁</h3>
+      <p class="muted small">再输一次登录密码。解锁只在这个标签页有效，刷新或关掉就重新上锁。</p>
+      <input name="password" type="password" autocomplete="current-password" required>
+      <p id="unlock-error" class="error" role="alert"></p>
+      <div class="row-end">
+        <button type="button" id="unlock-cancel" class="ghost">取消</button>
+        <button type="submit" class="primary">解锁</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
