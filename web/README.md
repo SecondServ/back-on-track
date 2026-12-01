@@ -40,66 +40,25 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory web
 
 然后浏览器打开 <http://localhost:8765>。终端窗口别关，关了网页就打不开了；用完按 `Ctrl+C` 停掉。
 
-## 部署到 GitHub Pages（还没做，等你点头）
+## 部署到 GitHub Pages
 
-GitHub Pages = GitHub 免费帮你托管静态网页，给一个 `https://xxx.github.io/...` 的地址，
-手机、电脑、别人的电脑都能打开（打开了也得登录你的账号才看得到东西）。
+GitHub Pages = GitHub 免费帮你托管静态网页。仓库是公开的，所以不花钱。
+网址是 **<https://secondserv.github.io/back-on-track/>**，电脑、iPhone 浏览器都能打开
+（打开了也得登录你的账号才看得到东西）。
 
-**先确认一件事：仓库是公开还是私有。**
-- 公开仓库：Pages 免费。
-- 私有仓库（`SecondServ/back-on-track` 很可能是私有的）：GitHub 免费账号**不能**给私有仓库开 Pages，
-  要 GitHub Pro（$4/月）。免费的绕法是**单独建一个公开仓库只放 `web/` 这几个文件** ——
-  这几个文件里没有任何秘密（anon key 本来就是公开的，App 安装包里也有），公开没有风险。
+**会公开出去的只有 `web/` 这个文件夹。** 这几个文件里没有秘密（anon key 本来就是公开的，
+App 安装包里也有）。数据库的安全靠 RLS（每一行只有主人能读写），不靠「别人不知道网址」。
 
-**会公开出去的只有这个文件夹。** 数据库的安全靠 RLS（每一行只有主人能读写），
-不靠「别人不知道网址」。
+### 怎么发布的
 
-### 方案 A：单独建一个公开仓库（免费，推荐）
+配置在 `.github/workflows/pages.yml`。它用的是 GitHub Actions（GitHub 自带的自动化）：
+每次推送到 main、而且改到了 `web/`，GitHub 就自动把 `web/` 打包发到网站上，一两分钟生效。
+（Pages 自己的「从分支部署」只认根目录或 `/docs`，不认 `/web`，所以要走 Actions。）
 
-1. 在 GitHub 网页上新建一个**公开**仓库，比如叫 `bot-web`，什么都不勾。
-2. 把 `web/` 里的文件推上去（在仓库根目录运行；`你的用户名` 换成你的 GitHub 用户名，比如 `SecondServ`）：
-   ```bash
-   cd web && git init -b main && git add . && git commit -m "网页版" && git remote add origin git@github.com:你的用户名/bot-web.git && git push -u origin main
-   ```
-   这会在 `web/` 里面建一个独立的小仓库。为了不跟外层仓库打架，推完后可以删掉 `web/.git`，
-   以后更新时再按同样的步骤推一次（或者到时候让 Claude 帮你写个一键脚本）。
-3. 打开那个新仓库 → **Settings** → 左边 **Pages** → *Build and deployment* 里
-   Source 选 **Deploy from a branch**，Branch 选 `main`、文件夹选 `/ (root)` → **Save**。
-4. 等一两分钟，同一页顶上会出现地址：`https://你的用户名.github.io/bot-web/`。
-
-### 方案 B：仓库本身就是公开的，或者你开了 GitHub Pro
-
-Pages 的「从分支部署」只认根目录或 `/docs`，不认 `/web`，所以要用 GitHub Actions
-（GitHub 自带的自动化：每次推送到 main 就自动把 `web/` 发布出去）。
-加一个文件 `.github/workflows/pages.yml`：
-
-```yaml
-name: 发布网页版
-on:
-  push:
-    branches: [main]
-    paths: ["web/**"]
-  workflow_dispatch:
-permissions:
-  contents: read
-  pages: write
-  id-token: write
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: web
-      - id: deployment
-        uses: actions/deploy-pages@v4
-```
-
-然后仓库 **Settings → Pages → Source** 选 **GitHub Actions**。之后每次推送改了 `web/` 都会自动更新网页。
+**第一次要在 GitHub 网页上手动开一下（只需一次）：**
+仓库页面 → **Settings** → 左边 **Pages** → *Build and deployment* → Source 选 **GitHub Actions**。
+不开这一步，自动发布会报错 `Get Pages site failed`。开完之后到 **Actions** 页面，
+找到「发布网页版」→ **Run workflow** 手动跑一次即可。
 
 ### 发新版本时别忘了
 
