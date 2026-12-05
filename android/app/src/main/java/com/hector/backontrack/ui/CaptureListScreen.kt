@@ -643,7 +643,7 @@ fun KindChipPublic(kind: String) {
         "task" -> Color(0xFF2E7D32)
         "meal" -> Color(0xFFEF6C00)
         "content" -> Color(0xFFC62828)
-        "writing" -> Color(0xFF4E342E)
+        "writing" -> Color(0xFF8D6E63)
         "memo", "note" -> Color(0xFF1565C0)
         "idea" -> Color(0xFF6A1B9A)
         "diary" -> Color(0xFFAD1457)
