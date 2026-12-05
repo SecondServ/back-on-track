@@ -61,7 +61,11 @@ import com.hector.backontrack.net.Capture
 import com.hector.backontrack.net.QaTurn
 import com.hector.backontrack.net.Segment
 import com.hector.backontrack.net.Task
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -157,6 +161,11 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
     // 两者不等 = 有未保存的修改。
     var draft by remember { mutableStateOf<TextFieldValue?>(null) }
     var savedText by remember { mutableStateOf<String?>(null) }
+    // savedText 是库里第几版（text_version）。保存时带上它，库里已经不是这一版就不写 ——
+    // 网页上也能改正文，不查这一下，后存的那边会悄悄盖掉先存的
+    var savedVersion by remember { mutableIntStateOf(0) }
+    // 两边都改了：另一边存进库里的那一版。非空时弹框让他选，自动保存暂停
+    var conflict by remember { mutableStateOf<Capture?>(null) }
     // 撤销 / 重做。自动保存会把误删立刻存上去，有它才找得回来
     val history = remember(captureId) { EditHistory() }
     // 没送出去、存在手机里等重试的录音
@@ -178,6 +187,10 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
     var justRan by remember { mutableStateOf(false) }
     // AI 按指令产出的东西。单独一串，跟正文井水不犯河水
     var outputs by remember { mutableStateOf<List<com.hector.backontrack.net.NoteOutput>>(emptyList()) }
+    // 删除指令结果后底部弹「撤回」。手一滑点了删除，AI 生成的东西不该就这么没了
+    val snackbar = remember { SnackbarHostState() }
+    // 点了删除、还在等「撤回」的那几条。期间刷新列表也别把它们拉回来
+    val pendingDeletes = remember { mutableSetOf<String>() }
     var recording by remember { mutableStateOf(false) }
     var peak by remember { mutableFloatStateOf(0f) }
     var levels by remember { mutableStateOf(listOf<Float>()) }
@@ -200,20 +213,31 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
             segments = Api.listSegments(captureId)
             if (capture?.kind in COMMAND_KINDS) {
                 outputs = runCatching { Api.listNoteOutputs(captureId) }.getOrDefault(outputs)
+                    .filterNot { it.id in pendingDeletes }
             }
             if (capture?.kind == "ask") {
                 turns = runCatching { Api.listQaTurns(captureId) }.getOrDefault(emptyList())
             }
-            val server = capture?.correctedText
-            // 用户正在改的内容不能被后台刷新冲掉；
-            // 文字没变就别重建 TextFieldValue —— 否则光标会被弹回末尾，
-            // 刚刚按光标位置插入的那一下就白做了。
-            if (server != null && server != draft?.text &&
-                (draft == null || draft?.text == savedText)
+            val fresh = capture
+            val server = fresh?.correctedText
+            val dirty = draft != null && draft?.text != savedText
+            if (dirty && savedText != null && server != null &&
+                server != savedText && server != draft?.text
             ) {
-                draft = TextFieldValue(server, TextRange(server.length))
+                // 另一边改过，我这边也有没存的改动：谁都不盖谁，弹框让他选
+                conflict = fresh
+            } else {
+                // 用户正在改的内容不能被后台刷新冲掉；
+                // 文字没变就别重建 TextFieldValue —— 否则光标会被弹回末尾，
+                // 刚刚按光标位置插入的那一下就白做了。
+                if (server != null && server != draft?.text && !dirty) {
+                    draft = TextFieldValue(server, TextRange(server.length))
+                }
+                savedText = server
+                if (fresh != null) savedVersion = fresh.textVersion
             }
-            savedText = server
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (_: Exception) {
         } finally { loading = false }
     }
@@ -221,12 +245,29 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
     /** 停手一会儿自动存，不用点保存按钮 */
     suspend fun saveNow() {
         val text = draft?.text ?: return
-        if (text == savedText) return
+        if (text == savedText || conflict != null) return
         saveHint = "保存中…"
         try {
-            Api.updateCaptureText(captureId, text)
-            savedText = text
-            saveHint = "已保存"
+            val v = Api.updateCaptureText(captureId, text, savedVersion)
+            if (v != null) {
+                savedText = text
+                savedVersion = v
+                saveHint = "已保存"
+            } else {
+                // 库里已经不是我改的那一版：重新拉一次。真有冲突 load() 会弹框；
+                // 只是版本号变了、正文没变（比如服务端改了原始转写）就接着存
+                saveHint = null
+                load()
+                if (conflict == null && draft?.text != savedText) {
+                    Api.updateCaptureText(captureId, draft!!.text, savedVersion)?.let {
+                        savedText = draft!!.text
+                        savedVersion = it
+                        saveHint = "已保存"
+                    }
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             saveHint = "没存上：${e.message?.take(40)}"
         }
@@ -237,6 +278,22 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
         load()
     }
 
+    // 开着这条笔记时每 4 秒看一眼版本号：网页或另一台手机存过，就刷新成最新的
+    // （这边有没存的改动时由 load() 弹框）。只在页面亮着的时候看，退到后台不耗电
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(captureId, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(4000)
+                if (conflict != null || capture == null) continue
+                val v = try { Api.getTextVersion(captureId) }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { null }
+                if (v != null && v != savedVersion) load()
+            }
+        }
+    }
+
     // 光标跟着键盘走：打字换行、键盘弹出 / 收起、语音插入之后，
     // 都把光标那一行（连同上下各一点）滚到看得见的地方。
     // imeBottom 进 key：键盘是一帧一帧升起来的，每帧都重算，最后一次落在键盘停稳之后。
@@ -244,7 +301,8 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
         val d = draft ?: return@LaunchedEffect
         val l = textLayout ?: return@LaunchedEffect
         if (!editorFocused) return@LaunchedEffect
-        if (l.layoutInput.text.text != d.text) return@LaunchedEffect   // 布局还没跟上新文字
+        // 布局还没跟上新文字（显示层会换掉几个字，所以只比长度）
+        if (l.layoutInput.text.length != d.text.length) return@LaunchedEffect
         val r = l.getCursorRect(d.selection.end.coerceIn(0, d.text.length))
         val margin = with(density) { 56.dp.toPx() }
         cursorBringer.bringIntoView(Rect(r.left, r.top - margin / 2, r.right, r.bottom + margin))
@@ -539,7 +597,91 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
         launchClip(file, ms, FailedClips.Mode.Append, "这段录音")
     }
 
+    /**
+     * 删掉一条指令结果，但先留 10 秒反悔：界面上立刻拿掉，底部弹「撤回」。
+     * 10 秒内点了撤回就原样放回原来的位置；没点才真的从库里删。
+     *
+     * 真删放在一个不跟着页面走的协程里：弹条还在的时候退出页面，
+     * 页面自己的协程会被取消 —— 那样删除就永远不会发生，条目会莫名其妙又回来。
+     */
+    fun deleteOutputWithUndo(out: com.hector.backontrack.net.NoteOutput) {
+        val index = outputs.indexOfFirst { it.id == out.id }
+        if (index < 0) return
+        pendingDeletes += out.id
+        outputs = outputs.filterNot { it.id == out.id }
+        scope.launch {
+            var undone = false
+            try {
+                undone = snackbar.showSnackbar(
+                    message = "已删除这条结果",
+                    actionLabel = "撤回",
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Long,
+                ) == SnackbarResult.ActionPerformed
+            } finally {
+                if (undone) {
+                    pendingDeletes -= out.id
+                    outputs = outputs.toMutableList().also {
+                        it.add(index.coerceAtMost(it.size), out)
+                    }
+                } else {
+                    CoroutineScope(Dispatchers.IO + SupervisorJob()).launch {
+                        runCatching { Api.deleteNoteOutput(out.id) }
+                    }
+                }
+            }
+        }
+    }
+
+    // 两边都改了同一条：两版都给他看，他选。选之前自动保存一直停着，谁也不会盖掉谁
+    conflict?.let { theirs ->
+        val theirText = theirs.correctedText.orEmpty()
+        AlertDialog(
+            onDismissRequest = {},   // 必须二选一，点外面不算
+            title = { Text("这条笔记在别处刚改过") },
+            text = {
+                Column {
+                    Text("网页或另一台手机上刚存了一版，你这边也有还没存的改动。" +
+                        "为了不互相覆盖，先停了自动保存。另一边的版本：",
+                        style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp),
+                    ) {
+                        Text(listPreview(theirText),
+                            Modifier.verticalScroll(rememberScrollState()).padding(10.dp),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    // 用另一边的：我这边的先记进撤销历史，后悔了点撤销还能找回来
+                    draft?.let { history.checkpoint(it) }
+                    draft = TextFieldValue(theirText, TextRange(theirText.length))
+                    savedText = theirText
+                    savedVersion = theirs.textVersion
+                    capture = theirs
+                    conflict = null
+                    saveHint = "已换成另一边的版本"
+                }) { Text("用另一边的") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    // 保留我的：在另一边那版的基础上存，等于看过之后有意覆盖
+                    savedText = theirText
+                    savedVersion = theirs.textVersion
+                    conflict = null
+                    scope.launch { saveNow() }
+                }) { Text("保留我这边的") }
+            },
+        )
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text(capture?.summary ?: "语音记录", maxLines = 1) },
@@ -865,12 +1007,7 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
                                         }
                                     }
                                     CopyButton(out.text)
-                                    TextButton(onClick = {
-                                        scope.launch {
-                                            runCatching { Api.deleteNoteOutput(out.id) }
-                                            outputs = outputs.filterNot { it.id == out.id }
-                                        }
-                                    }) {
+                                    TextButton(onClick = { deleteOutputWithUndo(out) }) {
                                         Text("删除",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.error)

@@ -24,7 +24,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
@@ -48,23 +50,61 @@ import androidx.compose.ui.unit.em
  *
  * 编辑框里看不到这些符号：符号本身画成透明（字数不变，光标位置一一对应，
  * 撤回、语音插入都不受影响），再在它们的位置上画出方框和圆点。
+ *
+ * 网页版（web/listtext.js）还能加这几种格式，规则两边完全一样，手机上照样显示：
+ *   「{居中} 」「{居右} 」行首的对齐记号（可以跟标题、清单叠在一起：「{居中} # 标题」）
+ *   「# 大标题」「## 小标题」字号三档，不写就是正文
+ *   「**加粗**」
+ * 记号同样画成透明、而且缩到几乎没有宽度 —— 不然加粗的字两边会空出一截。
  */
 
 enum class ListKind { Check, Bullet }
 
-/** 一行的清单标记。prefixLen 是「- [ ] 」或「- 」占几个字 */
-private data class Marker(val kind: ListKind, val checked: Boolean, val indent: Int, val prefixLen: Int)
+/**
+ * 一行的清单标记。
+ * lead 是行首对齐记号占几个字（没有就是 0），indent 是它后面的缩进空格数，
+ * prefixLen 是从行首到正文开始一共几个字（对齐记号 + 缩进 + 「- [ ] 」或「- 」）
+ */
+private data class Marker(
+    val kind: ListKind, val checked: Boolean, val indent: Int, val prefixLen: Int, val lead: Int = 0,
+) {
+    /** 「-」在这一行里的位置 */
+    val at: Int get() = lead + indent
+}
+
+private val ALIGN_RE = Regex("""^\{(居中|居右)\} """)
+private val HEADING_RE = Regex("""^(#{1,2}) """)
+private val BOLD_RE = Regex("""\*\*(.+?)\*\*""")
+
+/** 行首对齐记号占几个字；没有就是 0 */
+private fun alignLen(line: String): Int = ALIGN_RE.find(line)?.value?.length ?: 0
+
+private fun alignOf(line: String): androidx.compose.ui.text.style.TextAlign? =
+    when (ALIGN_RE.find(line)?.groupValues?.get(1)) {
+        "居中" -> androidx.compose.ui.text.style.TextAlign.Center
+        "居右" -> androidx.compose.ui.text.style.TextAlign.End
+        else -> null
+    }
+
+/** 标题级别（1 大标题 / 2 小标题）和记号长度（「# 」「## 」），不是标题返回 null */
+private fun headingOf(line: String): Pair<Int, Int>? {
+    val rest = line.substring(alignLen(line))
+    val m = HEADING_RE.find(rest) ?: return null
+    return m.groupValues[1].length to m.value.length
+}
 
 private val CHECK_RE = Regex("""^(\s*)- \[( |x|X)\] """)
 private val BULLET_RE = Regex("""^(\s*)[-•] """)
 
 private fun markerOf(line: String): Marker? {
-    CHECK_RE.find(line)?.let {
+    val lead = alignLen(line)
+    val rest = line.substring(lead)
+    CHECK_RE.find(rest)?.let {
         val indent = it.groupValues[1].length
-        return Marker(ListKind.Check, it.groupValues[2] != " ", indent, it.value.length)
+        return Marker(ListKind.Check, it.groupValues[2] != " ", indent, lead + it.value.length, lead)
     }
-    BULLET_RE.find(line)?.let {
-        return Marker(ListKind.Bullet, false, it.groupValues[1].length, it.value.length)
+    BULLET_RE.find(rest)?.let {
+        return Marker(ListKind.Bullet, false, it.groupValues[1].length, lead + it.value.length, lead)
     }
     return null
 }
@@ -83,8 +123,11 @@ private fun lines(text: String): List<Pair<Int, String>> {
 }
 
 /** 列表页的预览：把标记换成看得懂的样子，不露出方括号 */
-fun listPreview(text: String): String = text.lines().joinToString("\n") { line ->
-    val m = markerOf(line) ?: return@joinToString line
+fun listPreview(text: String): String = text.lines().joinToString("\n") { raw ->
+    // 对齐、标题、加粗的记号在预览里一概不露
+    val line = raw.replace(BOLD_RE, "$1")
+    val m = markerOf(line) ?: return@joinToString headingOf(line)
+        ?.let { (_, len) -> line.substring(alignLen(line) + len) } ?: line.substring(alignLen(line))
     val body = line.substring(m.prefixLen)
     when {
         m.kind == ListKind.Bullet -> "· $body"
@@ -94,20 +137,58 @@ fun listPreview(text: String): String = text.lines().joinToString("\n") { line -
 }
 
 /**
- * 编辑框的「显示层」：标记画成透明，打了勾的那行变淡、加删除线。
+ * 编辑框的「显示层」：标记画成透明，打了勾的那行变淡、加删除线；
+ * 标题放大加粗、**加粗** 的字加粗、居中 / 靠右的行对齐。
  * 字数一个不变，所以光标位置不用换算。
  */
 class ListVisualTransformation(private val dim: Color) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text
+        val all = lines(raw)
+
+        // 居中 / 靠右要让那一行单独成一段（ParagraphStyle）。可 Compose 会把段落的边界
+        // 当成一次换行，旁边原本的换行符再换一次，就多出一行空白。
+        // 所以显示层里把挨着它的换行符换成零宽空格：字数不变、光标照样一一对应，
+        // 换行交给段落边界来做。真正的正文里换行符原样还在。
+        val aligned = all.mapNotNull { (start, line) -> alignOf(line)?.let { Triple(start, line, it) } }
+        val shown = StringBuilder(raw)
+        for ((start, line, _) in aligned) {
+            if (start > 0) shown.setCharAt(start - 1, ZERO_WIDTH)
+            val end = start + line.length
+            if (end < raw.length) shown.setCharAt(end, ZERO_WIDTH)
+        }
+
         val out = buildAnnotatedString {
-            append(text)
-            for ((start, line) in lines(raw)) {
+            append(shown.toString())
+            for ((start, line, align) in aligned) {
+                val end = start + line.length
+                // 段落连着它后面那个（已经换成零宽空格的）换行符，相邻两行都居中时中间不留缝
+                addStyle(ParagraphStyle(textAlign = align), start, if (end < raw.length) end + 1 else end)
+            }
+            for ((start, line) in all) {
+                val lead = alignLen(line)
+                val heading = headingOf(line)
+                val contentStart = lead + (heading?.second ?: 0)
+                // 只有记号、还没有字的行，记号不能缩没 —— 不然这一行塌成一条线，光标都看不见
+                val hasContent = line.length > contentStart
+                if (lead > 0) hideMarker(start, start + lead, shrink = hasContent)
+                if (heading != null) {
+                    hideMarker(start + lead, start + contentStart, shrink = hasContent)
+                    addStyle(SpanStyle(fontSize = if (heading.first == 1) 1.5.em else 1.2.em,
+                        fontWeight = FontWeight.Bold), start + contentStart, start + line.length)
+                }
+                for (b in BOLD_RE.findAll(line)) {
+                    val s0 = start + b.range.first
+                    val e0 = start + b.range.last + 1
+                    hideMarker(s0, s0 + 2, shrink = true)
+                    hideMarker(e0 - 2, e0, shrink = true)
+                    addStyle(SpanStyle(fontWeight = FontWeight.Bold), s0 + 2, e0 - 2)
+                }
                 val m = markerOf(line) ?: continue
-                addStyle(SpanStyle(color = Color.Transparent), start + m.indent, start + m.prefixLen)
+                addStyle(SpanStyle(color = Color.Transparent), start + m.at, start + m.prefixLen)
                 // 「- 」本身很窄，圆点会贴着正文：把这两个字的间距拉开，跟方框那行的缩进差不多
                 if (m.kind == ListKind.Bullet) {
-                    addStyle(SpanStyle(letterSpacing = 0.45.em), start + m.indent, start + m.prefixLen)
+                    addStyle(SpanStyle(letterSpacing = 0.45.em), start + m.at, start + m.prefixLen)
                 }
                 if (m.kind == ListKind.Check && m.checked && line.length > m.prefixLen) {
                     addStyle(SpanStyle(color = dim, textDecoration = TextDecoration.LineThrough),
@@ -117,13 +198,24 @@ class ListVisualTransformation(private val dim: Color) : VisualTransformation {
         }
         return TransformedText(out, OffsetMapping.Identity)
     }
+
+    /** 记号：透明；shrink 时再缩到几乎没有宽度，免得在字中间空出一截 */
+    private fun AnnotatedString.Builder.hideMarker(from: Int, to: Int, shrink: Boolean) {
+        addStyle(if (shrink) SpanStyle(color = Color.Transparent, fontSize = 0.05.em)
+                 else SpanStyle(color = Color.Transparent), from, to)
+    }
 }
+
+private const val ZERO_WIDTH = '\u200B'
+
+/** 排版结果对得上当前文字吗（显示层换过几个字，所以只比长度） */
+private fun TextLayoutResult.matches(text: String) = layoutInput.text.length == text.length
 
 /** 某一行的方框画在哪：标记那几个字所占的位置，竖直方向跟着那一行居中 */
 private fun boxRect(layout: TextLayoutResult, start: Int, m: Marker): Rect {
-    val a = layout.getBoundingBox(start + m.indent)
+    val a = layout.getBoundingBox(start + m.at)
     val b = layout.getBoundingBox(start + m.prefixLen - 1)
-    val line = layout.getLineForOffset(start + m.indent)
+    val line = layout.getLineForOffset(start + m.at)
     val top = layout.getLineTop(line)
     val bottom = layout.getLineBottom(line)
     val side = minOf((bottom - top) * 0.62f, b.right - a.left)
@@ -143,7 +235,7 @@ fun Modifier.drawListMarkers(
 ): Modifier = drawBehind {
     val l = layout.value ?: return@drawBehind
     val t = text.value
-    if (l.layoutInput.text.text != t) return@drawBehind   // 排版还没跟上新文字
+    if (!l.matches(t)) return@drawBehind   // 排版还没跟上新文字
     for ((start, line) in lines(t)) {
         val m = markerOf(line) ?: continue
         if (start + m.prefixLen > t.length) continue
@@ -151,7 +243,7 @@ fun Modifier.drawListMarkers(
         when (m.kind) {
             // 圆点放在「- 」两个字所占位置的正中，离正文留出一点空
             ListKind.Bullet -> {
-                val a = l.getBoundingBox(start + m.indent)
+                val a = l.getBoundingBox(start + m.at)
                 val b = l.getBoundingBox(start + m.prefixLen - 1)
                 drawCircle(box, r.width * 0.2f, Offset((a.left + b.right) / 2, r.center.y))
             }
@@ -191,7 +283,7 @@ fun Modifier.tapToToggleChecks(
         val down = awaitFirstDown(pass = PointerEventPass.Initial)
         val l = layout.value ?: return@awaitEachGesture
         val v = value.value ?: return@awaitEachGesture
-        if (l.layoutInput.text.text != v.text) return@awaitEachGesture
+        if (!l.matches(v.text)) return@awaitEachGesture
         val hit = lines(v.text).firstOrNull { (start, line) ->
             val m = markerOf(line)
             m?.kind == ListKind.Check && boxRect(l, start, m).inflate(slop).contains(down.position)
@@ -219,7 +311,7 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.wai
 /** 把某一行的「- [ ]」和「- [x]」互换。光标原样不动 */
 private fun toggleCheck(v: TextFieldValue, start: Int, line: String): TextFieldValue {
     val m = markerOf(line) ?: return v
-    val i = start + m.indent + 3   // 「- [」之后那个字
+    val i = start + m.at + 3   // 「- [」之后那个字
     val now = v.text[i]
     val text = v.text.substring(0, i) + (if (now == ' ') 'x' else ' ') + v.text.substring(i + 1)
     return v.copy(text = text)
@@ -247,16 +339,20 @@ fun toggleListKind(v: TextFieldValue, kind: ListKind): TextFieldValue {
     for ((start, line) in touched) {
         sb.append(text, prev, start)
         val m = markerOf(line)
-        val indent = line.takeWhile { it == ' ' || it == '\t' }
-        val body = if (m != null) line.substring(m.prefixLen) else line.substring(indent.length)
+        // 行首的对齐记号原样留着；标题变清单时去掉「# 」
+        val lead = line.substring(0, alignLen(line))
+        val rest = line.substring(lead.length)
+        val indent = rest.takeWhile { it == ' ' || it == '\t' }
+        val oldLen = m?.prefixLen ?: (lead.length + (headingOf(line)?.second ?: indent.length))
+        val body = line.substring(oldLen)
         val newPrefix = when {
             removing -> ""
             kind == ListKind.Check -> "- [ ] "
             else -> "- "
         }
-        val oldLen = m?.prefixLen ?: indent.length
-        val newLine = indent + newPrefix + body
-        val delta = (indent.length + newPrefix.length) - oldLen
+        val keepIndent = if (headingOf(line) != null) "" else indent
+        val newLine = lead + keepIndent + newPrefix + body
+        val delta = (lead.length + keepIndent.length + newPrefix.length) - oldLen
         sb.append(newLine)
         if (start <= v.selection.end) cursorShift += delta
         if (start <= selStart) startShift += delta
@@ -285,13 +381,20 @@ fun continueList(before: TextFieldValue, after: TextFieldValue): TextFieldValue 
 
     val lineStart = after.text.lastIndexOf('\n', at - 1) + 1
     val line = after.text.substring(lineStart, at)
-    val m = markerOf(line) ?: return after
-    if (line.length == m.prefixLen) {
-        // 空的清单项上回车：去掉这一行的标记，不换行
-        val text = after.text.substring(0, lineStart) + after.text.substring(at + 1)
-        return TextFieldValue(text, TextRange(lineStart))
+    val lead = line.substring(0, alignLen(line))
+    val m = markerOf(line)
+    if (m == null) {
+        // 不是清单：居中 / 靠右的行回车，新的一行接着同样对齐（跟网页一样）
+        if (lead.isEmpty()) return after
+        val text = after.text.substring(0, at + 1) + lead + after.text.substring(at + 1)
+        return TextFieldValue(text, TextRange(at + 1 + lead.length))
     }
-    val prefix = " ".repeat(m.indent) + if (m.kind == ListKind.Check) "- [ ] " else "- "
+    if (line.length == m.prefixLen) {
+        // 空的清单项上回车：去掉这一行的清单标记（对齐留着），不换行
+        val text = after.text.substring(0, lineStart) + lead + after.text.substring(at + 1)
+        return TextFieldValue(text, TextRange(lineStart + lead.length))
+    }
+    val prefix = lead + " ".repeat(m.indent) + if (m.kind == ListKind.Check) "- [ ] " else "- "
     val text = after.text.substring(0, at + 1) + prefix + after.text.substring(at + 1)
     return TextFieldValue(text, TextRange(at + 1 + prefix.length))
 }

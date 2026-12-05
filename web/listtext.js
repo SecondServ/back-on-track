@@ -1,134 +1,77 @@
-// 正文里的清单：方框（可以打勾）和圆点。规则跟 Android 端 ui/ListText.kt 完全一致。
+// 正文的格式规则。手机（Android ui/ListText.kt）和网页按同一套规则读写，
+// 所以哪边加的格式，另一边都能原样显示，改字也不会把格式弄丢。
 //
-// 存的是 Markdown 写法，一行一项：
-//   「- [ ] 买牛奶」 没打勾的方框
-//   「- [x] 交房租」 打了勾的
-//   「- 一个要点」   圆点（「• 」开头也算）
-// 前面可以有空格缩进。
+// 存的是一串普通文字（Markdown 写法 + 一个自己约定的对齐记号），一行一段：
+//
+//   {居中} 这一行居中        对齐记号只能在行首；{居右} 是靠右，不写就是靠左
+//   # 大标题                 字号三档：# 大标题、## 小标题、不写就是正文
+//   ## 小标题
+//   - [ ] 买牛奶             没打勾的方框
+//   - [x] 交房租             打了勾的方框
+//   - 一个要点               圆点（「• 」开头也算），前面可以有空格缩进
+//   这里有**加粗**的字        加粗：两个星号包起来
+//
+// 对齐记号可以跟标题、清单一起用：「{居中} # 标题」「{居右} - [ ] 事情」。
+// 标题和清单不能叠在同一行。
 
+export const ALIGN_MARK = { center: "{居中} ", right: "{居右} " };
+const ALIGN_RE = /^\{(居中|居右)\} /;
+const HEADING_RE = /^(#{1,2}) /;
 const CHECK_RE = /^(\s*)- \[( |x|X)\] /;
 const BULLET_RE = /^(\s*)[-•] /;
+const BOLD_RE = /\*\*(.+?)\*\*/g;
 
-/** 一行的清单标记；不是清单行返回 null。prefixLen 是「- [ ] 」或「- 」连同缩进占几个字 */
-export function markerOf(line) {
-  let m = CHECK_RE.exec(line);
-  if (m) return { kind: "check", checked: m[2] !== " ", indent: m[1].length, prefixLen: m[0].length };
-  m = BULLET_RE.exec(line);
-  if (m) return { kind: "bullet", checked: false, indent: m[1].length, prefixLen: m[0].length };
-  return null;
+/**
+ * 拆一行：{ align, block, checked, indent, content }
+ * block ∈ p（正文）| h1 | h2 | check | bullet；content 是去掉行首记号之后剩下的（还带着 ** 加粗）
+ */
+export function parseLine(line) {
+  let align = "left";
+  let rest = line;
+  const a = ALIGN_RE.exec(rest);
+  if (a) { align = a[1] === "居中" ? "center" : "right"; rest = rest.slice(a[0].length); }
+  let m = HEADING_RE.exec(rest);
+  if (m) return { align, block: m[1].length === 1 ? "h1" : "h2", checked: false, indent: 0, content: rest.slice(m[0].length) };
+  m = CHECK_RE.exec(rest);
+  if (m) return { align, block: "check", checked: m[2] !== " ", indent: m[1].length, content: rest.slice(m[0].length) };
+  m = BULLET_RE.exec(rest);
+  if (m) return { align, block: "bullet", checked: false, indent: m[1].length, content: rest.slice(m[0].length) };
+  return { align, block: "p", checked: false, indent: 0, content: rest };
 }
 
-/** 列表页的预览：把标记换成看得懂的样子，不露出方括号（同 listPreview） */
+/** parseLine 的反过程 */
+export function formatLine({ align = "left", block = "p", checked = false, indent = 0, content = "" }) {
+  const lead = ALIGN_MARK[align] ?? "";
+  const pad = " ".repeat(indent);
+  switch (block) {
+    case "h1": return lead + "# " + content;
+    case "h2": return lead + "## " + content;
+    case "check": return lead + pad + (checked ? "- [x] " : "- [ ] ") + content;
+    case "bullet": return lead + pad + "- " + content;
+    default: return lead + content;
+  }
+}
+
+/** 一行里的加粗：拆成 [{ text, bold }]，没有加粗就是一段 */
+export function parseInline(content) {
+  const runs = [];
+  let last = 0;
+  for (const m of content.matchAll(BOLD_RE)) {
+    if (m.index > last) runs.push({ text: content.slice(last, m.index), bold: false });
+    runs.push({ text: m[1], bold: true });
+    last = m.index + m[0].length;
+  }
+  if (last < content.length) runs.push({ text: content.slice(last), bold: false });
+  return runs;
+}
+
+/** 列表页的预览：去掉所有记号，换成看得懂的样子，不露出方括号和星号 */
 export function listPreview(text) {
   return text.split("\n").map((line) => {
-    const m = markerOf(line);
-    if (!m) return line;
-    const body = line.slice(m.prefixLen);
-    if (m.kind === "bullet") return "· " + body;
-    return (m.checked ? "✓ " : "○ ") + body;
+    const l = parseLine(line);
+    const body = l.content.replace(BOLD_RE, "$1");
+    if (l.block === "bullet") return "· " + body;
+    if (l.block === "check") return (l.checked ? "✓ " : "○ ") + body;
+    return body;
   }).join("\n");
-}
-
-/** 把第 lineIndex 行的「- [ ]」和「- [x]」互换，返回新全文 */
-export function toggleCheckAt(text, lineIndex) {
-  const lines = text.split("\n");
-  const line = lines[lineIndex];
-  const m = line != null && markerOf(line);
-  if (!m || m.kind !== "check") return text;
-  const i = m.indent + 3; // 「- [」之后那个字
-  lines[lineIndex] = line.slice(0, i) + (line[i] === " " ? "x" : " ") + line.slice(i + 1);
-  return lines.join("\n");
-}
-
-/**
- * 只读视图：每行一个 <div>，清单行前面放一个真的复选框，点了就回调 onToggle(行号)。
- * 用 textContent 填字，正文里就算有尖括号也不会被当成网页代码执行。
- */
-export function renderListText(container, text, onToggle) {
-  container.replaceChildren();
-  text.split("\n").forEach((line, idx) => {
-    const row = document.createElement("div");
-    row.className = "lt-line";
-    const m = markerOf(line);
-    if (!m) {
-      row.textContent = line || " "; // 空行也占一行高
-    } else {
-      row.style.paddingLeft = `${m.indent * 0.5}em`;
-      if (m.kind === "bullet") {
-        row.classList.add("lt-bullet");
-        const dot = document.createElement("span");
-        dot.className = "lt-dot";
-        dot.setAttribute("aria-hidden", "true");
-        row.append(dot, document.createTextNode(line.slice(m.prefixLen)));
-      } else {
-        row.classList.add("lt-check");
-        if (m.checked) row.classList.add("lt-done");
-        const box = document.createElement("input");
-        box.type = "checkbox";
-        box.checked = m.checked;
-        box.addEventListener("click", (e) => { e.stopPropagation(); onToggle(idx); });
-        const label = document.createElement("span");
-        label.textContent = line.slice(m.prefixLen) || " ";
-        row.append(box, label);
-      }
-    }
-    container.append(row);
-  });
-}
-
-/** 光标 / 选区所在的那几行：[起点, 终点) 的字符下标范围，按行切好 */
-function touchedLines(text, selStart, selEnd) {
-  const out = [];
-  let start = 0;
-  for (const line of text.split("\n")) {
-    if (start <= selEnd && start + line.length >= selStart) out.push({ start, line });
-    start += line.length + 1;
-  }
-  return out;
-}
-
-/**
- * 工具栏按钮：把选中的几行（没选就是光标那行）变成方框 / 圆点；
- * 已经全是这种了就去掉。返回 { text, selStart, selEnd }（同 toggleListKind）。
- */
-export function toggleListKind(text, selStart, selEnd, kind) {
-  const touched = touchedLines(text, selStart, selEnd);
-  if (!touched.length) return { text, selStart, selEnd };
-  const removing = touched.every(({ line }) => markerOf(line)?.kind === kind);
-  let out = "", prev = 0, startShift = 0, endShift = 0;
-  for (const { start, line } of touched) {
-    out += text.slice(prev, start);
-    const m = markerOf(line);
-    const indent = line.match(/^[ \t]*/)[0];
-    const body = m ? line.slice(m.prefixLen) : line.slice(indent.length);
-    const prefix = removing ? "" : kind === "check" ? "- [ ] " : "- ";
-    const delta = indent.length + prefix.length - (m ? m.prefixLen : indent.length);
-    out += indent + prefix + body;
-    if (start <= selStart) startShift += delta;
-    if (start <= selEnd) endShift += delta;
-    prev = start + line.length;
-  }
-  out += text.slice(prev);
-  const clamp = (n) => Math.max(0, Math.min(out.length, n));
-  return { text: out, selStart: clamp(selStart + startShift), selEnd: clamp(selEnd + endShift) };
-}
-
-/**
- * 在清单行里按回车时该插入什么（同 continueList）：
- *   清单项末尾回车 → 下一行自动带上方框 / 圆点（新方框总是没打勾的）
- *   空的清单项上回车 → 退出清单：去掉这一行的标记
- * 返回 null 表示不是清单行，让浏览器照常换行。
- */
-export function enterInList(text, caret) {
-  const lineStart = text.lastIndexOf("\n", caret - 1) + 1;
-  let lineEnd = text.indexOf("\n", caret);
-  if (lineEnd < 0) lineEnd = text.length;
-  const before = text.slice(lineStart, caret);
-  const m = markerOf(text.slice(lineStart, lineEnd));
-  if (!m || before.length < m.prefixLen) return null;
-  if (lineEnd - lineStart === m.prefixLen) {
-    return { removeFrom: lineStart, removeTo: lineEnd, insert: "" };
-  }
-  const prefix = " ".repeat(m.indent) + (m.kind === "check" ? "- [ ] " : "- ");
-  return { removeFrom: caret, removeTo: caret, insert: "\n" + prefix };
 }

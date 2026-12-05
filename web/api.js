@@ -3,7 +3,7 @@
 // 跟 Android 端 net/Api.kt 一样，刻意不用任何第三方库：浏览器自带的 fetch 就够了。
 // 表、字段、过滤写法都照抄 Api.kt，两边改的是同一个数据库。
 
-import { SUPABASE_URL, SUPABASE_ANON_KEY, AUDIO_BUCKET } from "./config.js?v=1";
+import { SUPABASE_URL, SUPABASE_ANON_KEY, AUDIO_BUCKET } from "./config.js?v=2";
 
 export class ApiError extends Error {
   constructor(status, body) {
@@ -181,7 +181,7 @@ async function request(path, opts) {
 
 const CAPTURE_FIELDS =
   "id,summary,corrected_text,final_text,kind,asr_status,asr_error,audio_path," +
-  "created_at,deleted_at,logged_on,mood,mood_is_manual";
+  "created_at,deleted_at,logged_on,mood,mood_is_manual,text_version";
 
 /**
  * 每个筛选项在服务端对应的条件（PostgREST 的写法）。
@@ -245,15 +245,28 @@ export async function getCapture(id) {
 }
 
 /**
- * 写回正文。跟 App 的 updateCaptureText 一样置上 text_is_manual，
- * 之后服务端重新处理这条语音时不会覆盖你手改的这一版。
+ * 写回正文。跟 App 一样置上 text_is_manual，之后服务端重新处理这条语音时不会覆盖你手改的这一版。
+ *
+ * baseVersion = 我是在第几版的基础上改的。只有库里还是这一版时才会写进去
+ * （数据库每次正文变了自动把 text_version +1，见 migrations/0028）。
+ * 返回新的版本号；返回 null 表示「这期间另一边已经存过了」，什么都没改 —— 交给调用方处理冲突。
  */
-export async function updateCaptureText(id, text) {
-  await request(`/rest/v1/captures?id=eq.${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    body: { corrected_text: text, text_is_manual: true },
-    headers: { Prefer: "return=minimal" },
-  });
+export async function updateCaptureText(id, text, baseVersion) {
+  const rows = await request(
+    `/rest/v1/captures?id=eq.${encodeURIComponent(id)}&text_version=eq.${Number(baseVersion)}` +
+      "&select=text_version", {
+      method: "PATCH",
+      body: { corrected_text: text, text_is_manual: true },
+      headers: { Prefer: "return=representation" },
+    });
+  return rows?.length ? rows[0].text_version : null;
+}
+
+/** 这条现在是第几版。开着的笔记每隔几秒看一眼，变了就说明另一边改过 */
+export async function getTextVersion(id) {
+  const rows = await request(
+    `/rest/v1/captures?id=eq.${encodeURIComponent(id)}&select=text_version`);
+  return rows[0]?.text_version ?? null;
 }
 
 /** 「问问题」那类记录的对话 */

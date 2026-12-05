@@ -33,6 +33,8 @@ data class Capture(
     val mood: Int? = null,
     /** 他亲手改过心情。AI 之后不再覆盖 */
     val moodIsManual: Boolean = false,
+    /** 正文是第几版。库里每次正文变了自动 +1（migrations/0028），保存时用来防两边互相覆盖 */
+    val textVersion: Int = 0,
 )
 
 /**
@@ -395,7 +397,7 @@ object Api {
 
     private const val CAPTURE_FIELDS =
         "id,summary,corrected_text,final_text,kind,asr_status,asr_error,audio_path," +
-            "created_at,deleted_at,logged_on,mood,mood_is_manual"
+            "created_at,deleted_at,logged_on,mood,mood_is_manual,text_version"
 
     private fun parseCaptures(body: String): List<Capture> {
         val arr = JSONArray(body)
@@ -416,6 +418,7 @@ object Api {
                 loggedOn = str("logged_on"),
                 mood = if (o.isNull("mood") || !o.has("mood")) null else o.getInt("mood"),
                 moodIsManual = o.optBoolean("mood_is_manual", false),
+                textVersion = o.optInt("text_version", 0),
             )
         }
     }
@@ -1203,11 +1206,26 @@ object Api {
     /**
      * 写回正文 —— 手打改的，和追加语音后插进光标处的，都走这里。
      * 置上 text_is_manual，之后重新处理不会覆盖用户这一版。
+     *
+     * baseVersion = 我是在第几版上改的。只有库里还是这一版才写进去：
+     * 网页上也能改正文了，不这么查一下，后存的那边会悄悄盖掉先存的。
+     * 返回新的版本号；返回 null 表示这期间另一边已经存过、这次什么都没改，交给调用方处理。
      */
-    suspend fun updateCaptureText(captureId: String, text: String) {
-        request("/rest/v1/captures?id=eq.$captureId", "PATCH",
+    suspend fun updateCaptureText(captureId: String, text: String, baseVersion: Int): Int? {
+        val res = JSONArray(request(
+            "/rest/v1/captures?id=eq.$captureId&text_version=eq.$baseVersion&select=text_version",
+            "PATCH",
             JSONObject().put("corrected_text", text).put("text_is_manual", true)
-                .toString().toByteArray())
+                .toString().toByteArray(),
+            extraHeaders = mapOf("Prefer" to "return=representation")))
+        return if (res.length() == 0) null else res.getJSONObject(0).getInt("text_version")
+    }
+
+    /** 这条现在是第几版。开着的笔记每隔几秒看一眼，变了说明另一边（网页 / 另一台手机）改过 */
+    suspend fun getTextVersion(captureId: String): Int? {
+        val arr = JSONArray(request(
+            "/rest/v1/captures?id=eq.$captureId&select=text_version", "GET"))
+        return if (arr.length() == 0) null else arr.getJSONObject(0).optInt("text_version", 0)
     }
 
     /**

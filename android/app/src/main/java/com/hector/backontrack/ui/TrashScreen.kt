@@ -91,7 +91,7 @@ fun TrashScreen(onBack: () -> Unit) {
                                 }
                                 (c.correctedText ?: c.finalText)?.let {
                                     Spacer(Modifier.height(6.dp))
-                                    Text(it, style = MaterialTheme.typography.bodyMedium,
+                                    Text(listPreview(it), style = MaterialTheme.typography.bodyMedium,
                                         maxLines = 2, modifier = Modifier.padding(end = 8.dp))
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {

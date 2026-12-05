@@ -5,8 +5,9 @@
 //   #/records/<分类>/<记录id> 列表 + 打开那一条
 //   #/tasks                   待办
 
-import * as api from "./api.js?v=1";
-import { listPreview, renderListText, toggleCheckAt, toggleListKind, enterInList } from "./listtext.js?v=1";
+import * as api from "./api.js?v=2";
+import { listPreview } from "./listtext.js?v=2";
+import { createEditor, renderStatic } from "./editor.js?v=2";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -74,14 +75,16 @@ const state = {
   diaryUnlocked: false, // 只存在内存里：刷新 / 关标签页就重新上锁
 };
 
-// 正在编辑的那条
-const editor = {
+// 正在看 / 编辑的那条
+const doc = {
   capture: null,
-  saved: "",          // 服务端上最后一版
-  text: "",           // 当前内容
-  editing: false,
-  timer: null,
-  saving: null,
+  saved: "",      // 库里第 version 版的正文
+  version: 0,     // text_version：库里每次正文变了自动 +1
+  ed: null,       // 编辑器（editor.js）
+  timer: null,    // 自动保存的倒计时
+  saving: null,   // 正在存的那次请求
+  poll: null,     // 定时看版本号
+  conflict: null, // 两边都改了时：{ text, version, fresh } 是另一边那版
 };
 
 // ── 路由 ───────────────────────────────────────────────────────────────
@@ -170,6 +173,7 @@ api.onSessionChange((s) => {
     state.diaryUnlocked = false;
     state.rows = [];
     state.openId = null;
+    clearDetail();
     showLogin();
   }
 });
@@ -220,7 +224,7 @@ $("lock-diary").addEventListener("click", async () => {
   state.diaryUnlocked = false;
   state.rows = [];
   // 屏幕上残留的日记内容一并清掉
-  if (editor.capture?.kind === "diary") { state.openId = null; clearDetail(); }
+  if (doc.capture?.kind === "diary") { state.openId = null; clearDetail(); }
   go("#/records/all");
 });
 
@@ -290,21 +294,39 @@ $("search").addEventListener("input", (e) => {
 });
 
 // ── 详情 + 编辑 ────────────────────────────────────────────────────────
+//
+// 同步规则（跟手机 App 一样）：
+//   · 停手 1 秒自动存。存的时候带上「我是在第几版上改的」，库里已经不是这一版就不写。
+//   · 开着的笔记每 3 秒看一眼版本号。另一边存过了：
+//       我这边没有没存的改动 → 直接换成最新的（光标尽量留在原处）
+//       我这边也改了        → 停下自动保存，弹出提示，两版都给你看、你来选
+//     这样两边永远不会悄悄互相覆盖。
+
+const POLL_MS = 3000;
 
 function clearDetail() {
-  editor.capture = null;
-  editor.editing = false;
+  stopPoll();
+  doc.capture = null;
+  doc.ed = null;
+  doc.conflict = null;
   $("detail").replaceChildren(el("p", "muted empty-hint", "在左边选一条记录"));
 }
 
+const textOf = (c) => c.corrected_text ?? c.final_text ?? "";
+const isDirty = () => !!doc.ed && doc.ed.getText() !== doc.saved;
+
 async function openDetail(id) {
   await flushSave();
+  stopPoll();
   state.openId = id;
   document.querySelectorAll("#list .item").forEach((li) =>
     li.classList.toggle("active", li.querySelector("a")?.getAttribute("href")?.endsWith("/" + id)));
   if (!id) return clearDetail();
 
   const pane = $("detail");
+  doc.capture = null;
+  doc.ed = null;
+  doc.conflict = null;
   pane.replaceChildren(el("p", "muted", "加载中…"));
   let c;
   try { c = await api.getCapture(id); }
@@ -319,14 +341,25 @@ async function openDetail(id) {
     $("lock-diary").hidden = false;
   }
 
-  editor.capture = c;
-  editor.saved = editor.text = c.corrected_text ?? c.final_text ?? "";
-  editor.editing = false;
+  doc.capture = c;
+  doc.saved = textOf(c);
+  doc.version = c.text_version ?? 0;
   renderDetail();
+  startPoll();
+}
+
+function toolButton(label, title, onClick, cls = "") {
+  const b = el("button", `tool ${cls}`.trim(), label);
+  b.type = "button";
+  b.title = title;
+  // 按下时别让编辑区失去焦点 —— 否则选中的字就没了，按钮不知道该作用到哪
+  b.addEventListener("mousedown", (e) => e.preventDefault());
+  b.addEventListener("click", () => { onClick(); updateToolbar(); });
+  return b;
 }
 
 function renderDetail() {
-  const c = editor.capture;
+  const c = doc.capture;
   const pane = $("detail");
   pane.replaceChildren();
 
@@ -342,58 +375,46 @@ function renderDetail() {
   if (c.summary) pane.append(el("h2", "detail-title", c.summary));
   if (c.asr_error) pane.append(el("p", "error small", `处理失败：${c.asr_error}`));
 
-  // 工具栏
-  const bar = el("div", "editbar");
-  const hint = el("span", "muted small save-hint");
-  hint.id = "save-hint";
-  if (editor.editing) {
-    const bCheck = el("button", "ghost small", "☐ 清单");
-    const bBullet = el("button", "ghost small", "• 圆点");
-    const bDone = el("button", "primary small", "完成");
-    bCheck.title = "把光标所在的行变成可打勾的方框（再点一次取消）";
-    bBullet.title = "把光标所在的行变成圆点（再点一次取消）";
-    bCheck.addEventListener("mousedown", (e) => e.preventDefault()); // 别让输入框失焦
-    bBullet.addEventListener("mousedown", (e) => e.preventDefault());
-    bCheck.addEventListener("click", () => applyListKind("check"));
-    bBullet.addEventListener("click", () => applyListKind("bullet"));
-    bDone.addEventListener("click", async () => { editor.editing = false; await flushSave(); renderDetail(); });
-    bar.append(bCheck, bBullet, hint, el("span", "spacer"), bDone);
-  } else {
-    const bEdit = el("button", "ghost small", "编辑正文");
-    bEdit.addEventListener("click", () => startEditing());
-    bar.append(hint, el("span", "spacer"), bEdit);
-  }
-  pane.append(bar);
+  const conflictBox = el("div", "conflict");
+  conflictBox.id = "conflict";
+  conflictBox.hidden = true;
 
-  if (editor.editing) {
-    const ta = el("textarea", "body-edit");
-    ta.id = "body-edit";
-    ta.value = editor.text;
-    ta.spellcheck = false;
-    ta.addEventListener("input", () => { editor.text = ta.value; autoGrow(ta); scheduleSave(); });
-    ta.addEventListener("keydown", onEditorKey);
-    ta.addEventListener("blur", () => flushSave());
-    pane.append(ta);
-    requestAnimationFrame(() => { autoGrow(ta); ta.focus(); });
+  if (c.kind === "ask") {
+    // 提问笔记是一段对话，正文就是那个问题，不在这里改
+    pane.append(el("p", "body-plain", doc.saved));
   } else {
-    const view = el("div", "body-view");
-    if (!editor.text.trim()) {
-      view.append(el("p", "muted", "（没有正文，点「编辑正文」开始写）"));
-    } else {
-      renderListText(view, editor.text, (line) => {
-        editor.text = toggleCheckAt(editor.text, line);
-        renderDetail();
-        flushSave();
-      });
+    const ed = createEditor(doc.saved, () => { scheduleSave(); });
+    doc.ed = ed;
+
+    const bar = el("div", "editbar");
+    const size = el("select", "tool-select");
+    size.title = "字号";
+    for (const [v, label] of [["p", "正文"], ["h2", "小标题"], ["h1", "大标题"]]) {
+      const o = el("option", null, label); o.value = v; size.append(o);
     }
-    // 双击正文直接进编辑（点方框不算）
-    view.addEventListener("dblclick", (e) => { if (e.target.type !== "checkbox") startEditing(); });
-    pane.append(view);
+    size.addEventListener("change", () => { ed.setBlock(size.value); ed.el.focus(); updateToolbar(); });
+    size.id = "tool-size";
+    const bBold = toolButton("B", "加粗（⌘B）", () => ed.bold(), "tool-bold");
+    bBold.id = "tool-bold";
+    const aligns = [["left", "靠左"], ["center", "居中"], ["right", "靠右"]].map(([v, t]) => {
+      const b = toolButton("", t, () => ed.setAlign(v), `tool-align align-${v}`);
+      b.dataset.align = v;
+      b.setAttribute("aria-label", t);
+      for (let i = 0; i < 3; i++) b.append(el("span", "bar-line"));
+      return b;
+    });
+    const bCheck = toolButton("清单", "把选中的行变成可以打勾的方框（再点一次取消）", () => ed.toggleList("check"), "tool-check");
+    const bBullet = toolButton("圆点", "把选中的行变成圆点列表（再点一次取消）", () => ed.toggleList("bullet"), "tool-bullet");
+    const hint = el("span", "muted small save-hint");
+    hint.id = "save-hint";
+    bar.append(size, el("span", "sep"), bBold, el("span", "sep"), ...aligns, el("span", "sep"), bCheck, bBullet,
+      el("span", "spacer"), hint);
+    pane.append(bar, conflictBox, ed.el);
+    updateToolbar();
   }
-  setHint(editor.text === editor.saved ? "" : "有改动，还没存");
 
   // 原始转写：AI 纠错前的样子，跟正文不一样时才给看
-  if (c.final_text && c.final_text !== editor.text && c.kind !== "ask") {
+  if (c.final_text && c.final_text !== doc.saved && c.kind !== "ask") {
     const d = el("details", "raw");
     d.append(el("summary", "muted small", "原始转写"));
     d.append(el("p", "raw-text", c.final_text));
@@ -425,6 +446,23 @@ function renderDetail() {
   if (c.kind === "ask") renderQa(pane, c.id);
 }
 
+/** 工具栏上亮起「光标这里现在是什么格式」 */
+function updateToolbar() {
+  if (!doc.ed) return;
+  const s = doc.ed.state();
+  const size = $("tool-size");
+  if (size) size.value = s.block === "h1" || s.block === "h2" ? s.block : "p";
+  $("tool-bold")?.classList.toggle("on", !!s.bold);
+  document.querySelectorAll(".tool-align").forEach((b) => b.classList.toggle("on", b.dataset.align === s.align));
+  document.querySelector(".tool-check")?.classList.toggle("on", s.block === "check");
+  document.querySelector(".tool-bullet")?.classList.toggle("on", s.block === "bullet");
+}
+
+document.addEventListener("selectionchange", () => {
+  const sel = getSelection();
+  if (doc.ed && sel.rangeCount && doc.ed.el.contains(sel.anchorNode)) updateToolbar();
+});
+
 async function renderQa(pane, id) {
   const box = el("div", "qa");
   pane.append(box);
@@ -441,54 +479,6 @@ async function renderQa(pane, id) {
   } catch (e) { box.append(el("p", "muted small", `对话没加载出来：${errText(e)}`)); }
 }
 
-function startEditing() {
-  editor.editing = true;
-  renderDetail();
-}
-
-function autoGrow(ta) {
-  ta.style.height = "auto";
-  ta.style.height = Math.max(ta.scrollHeight + 4, 240) + "px";
-}
-
-/** 用浏览器自己的「插入文字」，这样 Ctrl/⌘+Z 撤回还能用 */
-function replaceRange(ta, from, to, text) {
-  ta.focus();
-  ta.setSelectionRange(from, to);
-  if (!document.execCommand("insertText", false, text)) {
-    ta.setRangeText(text, from, to, "end");
-    ta.dispatchEvent(new Event("input"));
-  }
-}
-
-function onEditorKey(e) {
-  const ta = e.target;
-  // ⌘S / Ctrl+S：立刻保存，别让浏览器弹「另存网页」
-  if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); flushSave(); return; }
-  // isComposing = 正在用输入法打拼音，这时的回车是「选字」，不能当换行处理
-  if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.keyCode === 229) return;
-  if (ta.selectionStart !== ta.selectionEnd) return;
-  const plan = enterInList(ta.value, ta.selectionStart);
-  if (!plan) return;
-  e.preventDefault();
-  replaceRange(ta, plan.removeFrom, plan.removeTo, plan.insert);
-}
-
-function applyListKind(kind) {
-  const ta = $("body-edit");
-  if (!ta) return;
-  const r = toggleListKind(ta.value, ta.selectionStart, ta.selectionEnd, kind);
-  if (r.text === ta.value) return;
-  // 只替换变了的那一段，撤回时才不会整篇跳一下
-  let a = 0;
-  while (a < ta.value.length && ta.value[a] === r.text[a]) a++;
-  let b = 0;
-  while (b < ta.value.length - a && b < r.text.length - a &&
-    ta.value[ta.value.length - 1 - b] === r.text[r.text.length - 1 - b]) b++;
-  replaceRange(ta, a, ta.value.length - b, r.text.slice(a, r.text.length - b));
-  ta.setSelectionRange(r.selStart, r.selEnd);
-}
-
 function setHint(s) {
   const h = $("save-hint");
   if (h) h.textContent = s;
@@ -496,60 +486,157 @@ function setHint(s) {
 
 /** 停手 1 秒自动存，不用点保存（跟 App 一样） */
 function scheduleSave() {
+  if (doc.conflict) return;
   setHint("有改动，还没存");
-  clearTimeout(editor.timer);
-  editor.timer = setTimeout(() => flushSave(), 1000);
+  clearTimeout(doc.timer);
+  doc.timer = setTimeout(() => flushSave(), 1000);
+}
+
+/** 存好了：列表里那一条的预览也跟着变 */
+function syncListRow(id, text) {
+  const row = state.rows.find((r) => r.id === id);
+  if (row) { row.corrected_text = text; renderList(); }
 }
 
 /** 有没存的改动就马上存。切换记录、切页面、退出前都会先调一次 */
 async function flushSave() {
-  clearTimeout(editor.timer);
-  if (editor.saving) await editor.saving;
-  const c = editor.capture;
-  if (!c) return;
-  const text = editor.text;
-  if (text === editor.saved) return;
+  clearTimeout(doc.timer);
+  if (doc.saving) await doc.saving;
+  const c = doc.capture;
+  if (!c || !doc.ed || doc.conflict) return;
+  const text = doc.ed.getText();
+  if (text === doc.saved) return;
   setHint("保存中…");
-  editor.saving = (async () => {
+  doc.saving = (async () => {
     try {
-      await api.updateCaptureText(c.id, text);
-      editor.saved = text;
+      const v = await api.updateCaptureText(c.id, text, doc.version);
+      if (doc.capture !== c) return;
+      if (v == null) {
+        // 库里已经不是我改的那一版了：另一边存过。不覆盖，交给冲突处理
+        await checkRemote(true);
+        return;
+      }
+      doc.saved = text;
+      doc.version = v;
       c.corrected_text = text;
-      // 列表里那一条的预览也跟着变
-      const row = state.rows.find((r) => r.id === c.id);
-      if (row) { row.corrected_text = text; renderList(); }
-      if (editor.capture === c) setHint(editor.text === text ? "已保存" : "有改动，还没存");
+      c.text_version = v;
+      syncListRow(c.id, text);
+      setHint(doc.ed?.getText() === text ? "已保存" : "有改动，还没存");
     } catch (e) {
       setHint("");
       toast(`没存上：${errText(e)}。改动还在，过一会儿会再试`);
-      clearTimeout(editor.timer);
-      editor.timer = setTimeout(() => flushSave(), 5000);
-    } finally { editor.saving = null; }
+      clearTimeout(doc.timer);
+      doc.timer = setTimeout(() => flushSave(), 5000);
+    } finally { doc.saving = null; }
   })();
-  await editor.saving;
+  await doc.saving;
+}
+
+// ── 跟另一边同步 ──
+
+function startPoll() {
+  stopPoll();
+  doc.poll = setInterval(() => { if (!document.hidden) checkRemote(false); }, POLL_MS);
+}
+function stopPoll() { clearInterval(doc.poll); doc.poll = null; }
+
+let checking = false;
+/**
+ * 看看另一边是不是改过这条。force = 刚才保存被拒了，不用先比版本号。
+ */
+async function checkRemote(force) {
+  const c = doc.capture;
+  if (!c || checking || (doc.saving && !force)) return;
+  checking = true;
+  try {
+    if (!force) {
+      const v = await api.getTextVersion(c.id);
+      if (v == null || v === doc.version || (doc.conflict && v === doc.conflict.version)) return;
+    }
+    const fresh = await api.getCapture(c.id);
+    if (!fresh || doc.capture !== c) return;
+    const theirs = textOf(fresh);
+    const mine = doc.ed ? doc.ed.getText() : doc.saved;
+
+    if (theirs === mine) {
+      // 两边内容其实一样（比如只是另一边也做了同样的改动）：认下新版本号就好
+      Object.assign(c, fresh);
+      doc.saved = theirs;
+      doc.version = fresh.text_version;
+      doc.conflict = null;
+      showConflict();
+      return;
+    }
+    if (!isDirty() && !doc.conflict) {
+      // 我这边没有没存的改动：直接换成最新的
+      Object.assign(c, fresh);
+      doc.saved = theirs;
+      doc.version = fresh.text_version;
+      if (doc.ed) doc.ed.setText(theirs, document.activeElement === doc.ed.el);
+      else renderDetail();
+      syncListRow(c.id, theirs);
+      setHint("已同步另一边的修改");
+      return;
+    }
+    // 两边都改了：停下自动保存，让人来选
+    clearTimeout(doc.timer);
+    doc.conflict = { text: theirs, version: fresh.text_version, fresh };
+    showConflict();
+  } catch {
+    // 没网之类，下一轮再看
+  } finally { checking = false; }
+}
+
+function showConflict() {
+  const box = $("conflict");
+  if (!box) return;
+  const cf = doc.conflict;
+  box.hidden = !cf;
+  if (!cf) { box.replaceChildren(); return; }
+  setHint("自动保存已暂停");
+  const msg = el("p", null,
+    "这条笔记刚在另一边（手机或别的窗口）被改过，而你这边也有还没存的改动。" +
+    "为了不互相覆盖，先暂停了自动保存，请选一版：");
+  const useTheirs = el("button", "primary small", "用另一边的版本");
+  useTheirs.title = "你这边刚才没存的改动会丢掉";
+  const keepMine = el("button", "small", "保留我这边的");
+  keepMine.title = "用你现在屏幕上的内容覆盖另一边刚才的修改";
+  useTheirs.addEventListener("click", () => {
+    const c = doc.capture;
+    Object.assign(c, cf.fresh);
+    doc.saved = cf.text;
+    doc.version = cf.version;
+    doc.conflict = null;
+    doc.ed?.setText(cf.text);
+    syncListRow(c.id, cf.text);
+    showConflict();
+    setHint("已换成另一边的版本");
+  });
+  keepMine.addEventListener("click", async () => {
+    doc.version = cf.version;   // 我看过另一边那版了，现在在它的基础上存
+    doc.conflict = null;
+    showConflict();
+    await flushSave();
+  });
+  const peek = el("details", "conflict-peek");
+  peek.append(el("summary", "small", "看看另一边的版本"), renderStatic(cf.text));
+  const row = el("div", "row-start");
+  row.append(useTheirs, keepMine);
+  box.replaceChildren(msg, row, peek);
 }
 
 // 有没存上的改动时，关标签页 / 刷新先拦一下
 window.addEventListener("beforeunload", (e) => {
-  if (editor.capture && editor.text !== editor.saved) { e.preventDefault(); e.returnValue = ""; }
+  if (isDirty() || doc.conflict) { e.preventDefault(); e.returnValue = ""; }
 });
 
-// 切回这个标签页时：手机上可能刚改过，没在编辑就拉一下最新的
-document.addEventListener("visibilitychange", async () => {
+// 切回这个标签页：马上对一次版本，再刷新列表
+document.addEventListener("visibilitychange", () => {
   if (document.hidden || !api.isLoggedIn()) return;
   const r = parseHash();
   if (r.view === "tasks") return loadTasks();
-  if (editor.capture && !editor.editing && editor.text === editor.saved) {
-    try {
-      const fresh = await api.getCapture(editor.capture.id);
-      if (fresh && editor.capture?.id === fresh.id && !editor.editing && editor.text === editor.saved) {
-        editor.capture = fresh;
-        editor.saved = editor.text = fresh.corrected_text ?? fresh.final_text ?? "";
-        renderDetail();
-      }
-    } catch {}
-  }
-  if (!editor.editing) loadList(true);
+  if (doc.capture) checkRemote(false);
+  if (!isDirty()) loadList(true);
 });
 
 // ── 待办 ───────────────────────────────────────────────────────────────
