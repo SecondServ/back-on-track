@@ -399,6 +399,48 @@ fun continueList(before: TextFieldValue, after: TextFieldValue): TextFieldValue 
     return TextFieldValue(text, TextRange(at + 1 + prefix.length))
 }
 
+/** 行首被藏起来的格式记号（对齐 + 标题）一共几个字；清单记号不算，它有自己的画法 */
+private fun hiddenPrefixLen(line: String): Int = alignLen(line) + (headingOf(line)?.second ?: 0)
+
+/**
+ * 别让光标和退格碰到藏起来的格式记号。
+ *
+ * 记号是透明的、几乎没有宽度，人看不见它，却可能把光标点进它里面：
+ * 居中那一行前面的换行符在显示层里换成了零宽空格（见 ListVisualTransformation），
+ * 于是点上一行的末尾，光标会落到居中那行的最开头、记号前面 —— 这时候打字，
+ * 「{居中} 」就被拆坏，原始符号全露出来了。
+ *
+ *   光标停在这种行的行首 → 挪回上一行末尾（点上一行末尾时本来就想去那儿）
+ *   光标停在记号中间     → 挪到记号后面、正文开头
+ *   退格删到了记号       → 整个记号一起去掉（等于去掉这一行的格式，跟网页一样）
+ */
+fun protectMarkers(before: TextFieldValue, after: TextFieldValue): TextFieldValue {
+    // 退格删掉了记号里的一个字
+    if (after.text.length == before.text.length - 1 && after.selection.collapsed) {
+        val d = after.selection.start
+        if (d in before.text.indices) {
+            for ((start, line) in lines(before.text)) {
+                val h = hiddenPrefixLen(line)
+                if (h > 0 && d >= start && d < start + h) {
+                    val text = before.text.substring(0, start) + before.text.substring(start + h)
+                    return TextFieldValue(text, TextRange(start))
+                }
+            }
+        }
+        return after
+    }
+    // 只是挪了光标（点了一下）：看它是不是落进了记号里
+    if (after.text != before.text || !after.selection.collapsed) return after
+    val c = after.selection.start
+    for ((start, line) in lines(after.text)) {
+        val h = hiddenPrefixLen(line)
+        if (h == 0 || c < start || c >= start + h) continue
+        val to = if (c == start && start > 0 && alignLen(line) > 0) start - 1 else start + h
+        return after.copy(selection = TextRange(to))
+    }
+    return after
+}
+
 /** 键盘上方的小工具栏：方框、圆点 */
 @Composable
 fun ListToolbar(onCheck: () -> Unit, onBullet: () -> Unit, modifier: Modifier = Modifier) {

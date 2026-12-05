@@ -5,6 +5,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import com.hector.backontrack.ui.ListKind
 import com.hector.backontrack.ui.continueList
 import com.hector.backontrack.ui.listPreview
+import com.hector.backontrack.ui.protectMarkers
 import com.hector.backontrack.ui.toggleListKind
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -48,5 +49,27 @@ class ListTextTest {
         assertEquals("{居中} - [ ] 标题", toggleListKind(v, ListKind.Check).text)
         val back = toggleListKind(TextFieldValue("{居中} - [ ] 标题", TextRange(9)), ListKind.Check)
         assertEquals("{居中} 标题", back.text)
+    }
+
+    @Test fun caretAtStartOfCenteredLineGoesToPreviousLineEnd() {
+        val t = "最后一行\n{居中} 标题"
+        val r = protectMarkers(TextFieldValue(t, TextRange(0)), TextFieldValue(t, TextRange(5)))
+        assertEquals(4, r.selection.start)
+    }
+
+    @Test fun caretInsideMarkerGoesToContentStart() {
+        val t = "a\n{居中} # 标题"
+        val r = protectMarkers(TextFieldValue(t, TextRange(0)), TextFieldValue(t, TextRange(4)))
+        assertEquals(t.indexOf("标题"), r.selection.start)
+    }
+
+    @Test fun backspaceIntoMarkerRemovesWholeMarker() {
+        val t = "a\n{居中} 标题"
+        val content = t.indexOf("标题")
+        val before = TextFieldValue(t, TextRange(content))
+        val after = TextFieldValue(t.removeRange(content - 1, content), TextRange(content - 1))
+        val r = protectMarkers(before, after)
+        assertEquals("a\n标题", r.text)
+        assertEquals(2, r.selection.start)
     }
 }

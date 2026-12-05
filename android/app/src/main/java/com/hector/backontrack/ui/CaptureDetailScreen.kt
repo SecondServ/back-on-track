@@ -874,7 +874,8 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
                         value = draft!!,
                         onValueChange = { new ->
                             // 清单项末尾回车自动接下一项；空项上回车退出清单
-                            val fixed = draft?.let { continueList(it, new) } ?: new
+                            // 光标和退格别碰藏起来的格式记号（居中、标题）
+                            val fixed = draft?.let { protectMarkers(it, continueList(it, new)) } ?: new
                             draft?.let { history.onEdit(it, fixed) }
                             draft = fixed
                         },
