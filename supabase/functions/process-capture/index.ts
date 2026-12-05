@@ -242,7 +242,10 @@ Deno.serve(async (req) => {
       // ── 4. 排递进式提醒 ─────────────────────────────────────────────────
       const reminders = rows.flatMap((row, i) =>
         a.tasks[i].needs_reminder
-          ? planReminders(a.tasks[i].due_at, tz)
+          ? planReminders(a.tasks[i].due_at, tz, new Date(), {
+            kind: a.tasks[i].recurrence?.kind === "none" ? null : a.tasks[i].recurrence?.kind ?? null,
+            weekdays: a.tasks[i].recurrence?.weekdays ?? null,
+          })
             .map((r) => ({ user_id: uid, task_id: row.id, ...r }))
           : []
       );

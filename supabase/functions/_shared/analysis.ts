@@ -8,8 +8,9 @@ import { localParts, tzOffsetMs, zonedTime } from "./tz.ts";
 //   LLM_PROVIDER=anthropic          LLM_MODEL 默认 claude-opus-5
 // 换供应商不用改这个文件，只改环境变量。
 
+// writing（创作）只能由他手动指定，不在下面 SCHEMA 的 enum 里 —— AI 自己归类时选不到它
 export type Kind =
-  | "task" | "meal" | "content" | "memo" | "idea" | "diary" | "inbox";
+  | "task" | "meal" | "content" | "memo" | "idea" | "diary" | "inbox" | "writing";
 
 export interface Analysis {
   corrected_text: string;
@@ -269,7 +270,12 @@ corrected_text 只修**语音识别的明显错误**和"嗯、啊、那个"这�
 一句话，12 字以内，用于列表展示。用他自己的说法，不要抽象成品类词。`;
 
 const userMsg = (transcript: string, now: string, tz: string, forcedKind?: string) => {
-  const hint = forcedKind
+  // 创作不在 schema 的 enum 里，不能叫模型填 writing（填不进去）。
+  // kind 最后会被代码改回 writing，这里只要它把正文理干净
+  const hint = forcedKind === "writing"
+    ? `\n\n**这是他正在写的一篇文章（口述的正文）。kind 填 memo 即可（之后会被改掉），` +
+      `tasks 留空数组；重点是 corrected_text：照前面的规则只修识别错误和口癖，一个观点都别改。**`
+    : forcedKind
     ? `\n\n**用户已经手动指定这段话的类型是「${forcedKind}」，不要再自己判断 kind。**\n` +
       `请把 kind 设为 ${forcedKind}、kind_confidence 设为 1，然后重点把该类型的内容提取完整。`
     : `\n\n**他这次没有选「待办」，kind 不能是 task。**` +

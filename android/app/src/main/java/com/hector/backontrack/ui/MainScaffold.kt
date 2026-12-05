@@ -308,6 +308,7 @@ fun MainScaffold(onSignOut: () -> Unit, startOnTasks: Boolean = false) {
             // 挡得人点不到月末那几天。要说话，切回「记录」就是一下的事
             if (screen !is Screen.Recap) TalkOverlay(
                 todoMode = screen is Screen.Tasks,
+                writingMode = screen is Screen.Captures && listUi.filter == CaptureFilter.Writing,
                 onCaptureCreated = { newCaptureKey++ },
                 onCaptureUpdated = { reloadKey++ },
                 onWentToTasks = { screen = Screen.Tasks },

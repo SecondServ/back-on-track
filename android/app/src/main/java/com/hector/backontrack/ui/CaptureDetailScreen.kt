@@ -76,7 +76,7 @@ import kotlinx.coroutines.launch
  * 结果附在正文**下面**，原话一个字不动。只给「写下来是为了再加工」的那几类
  * 开这个口子：日记和饮食是流水记录，提问本身就是对话，都不需要。
  */
-private val COMMAND_KINDS = setOf("idea", "memo", "note", "content")
+private val COMMAND_KINDS = setOf("idea", "memo", "note", "content", "writing")
 
 /**
  * 只有饮食需要单独指定「说的是哪天的事」。
@@ -124,6 +124,8 @@ private fun loggedLabel(date: String): String {
  */
 private fun presetsFor(kind: String?): List<Pair<String, String>> = buildList {
     add("tidy" to "整理")
+    // 创作是他自己的文章，只要「整理」：美化会替他换词，不是他想要的
+    if (kind == "writing") return@buildList
     add("polish" to "美化")
     when (kind) {
         "content" -> add("extra" to "英文版")
@@ -1007,6 +1009,25 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
                                                 style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
+                                    // 接到正文末尾、另起一段。写文章时最常用：
+                                    // 口述一段 → AI 理顺 → 接上去，原文已有的部分一个字不动
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            val cur = draft ?: return@launch
+                                            history.checkpoint(cur)
+                                            val body = cur.text.trimEnd()
+                                            val merged = if (body.isEmpty()) out.text.trim()
+                                                else body + "\n\n" + out.text.trim()
+                                            draft = TextFieldValue(merged, TextRange(merged.length))
+                                            saveNow()
+                                            // 已经进了正文，卡片留着只是重复
+                                            runCatching { Api.deleteNoteOutput(out.id) }
+                                            outputs = outputs.filterNot { it.id == out.id }
+                                        }
+                                    }) {
+                                        Text("追加到原文",
+                                            style = MaterialTheme.typography.labelMedium)
+                                    }
                                     CopyButton(out.text)
                                     TextButton(onClick = { deleteOutputWithUndo(out) }) {
                                         Text("删除",
@@ -1215,7 +1236,7 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
 // ── 改分类 ────────────────────────────────────────────────────────────────
 
 /** 「待办」也在里面：从待办页点 🎙 进来时，可能需要把它改回日记或备忘 */
-private val ALL_KINDS = listOf("memo", "meal", "diary", "content", "idea", "inbox", "task")
+private val ALL_KINDS = listOf("memo", "writing", "meal", "diary", "content", "idea", "inbox", "task")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

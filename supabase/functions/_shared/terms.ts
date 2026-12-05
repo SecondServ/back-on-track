@@ -12,7 +12,7 @@ import { callLLM } from "./llm.ts";
 import { groupTerms, type Profile } from "./profile.ts";
 
 /** 会被扫名词的记录类型 */
-export const SCAN_KINDS = ["diary", "memo", "idea", "content", "inbox"];
+export const SCAN_KINDS = ["diary", "memo", "idea", "content", "writing", "inbox"];
 
 const SCHEMA = {
   type: "object",

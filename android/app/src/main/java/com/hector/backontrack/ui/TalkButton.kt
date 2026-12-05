@@ -39,6 +39,8 @@ enum class TalkAction(val forcedKind: String?) {
     Append(null),
     /** 问问题：转成文字后让 AI 作答，不留录音 */
     Ask("ask"),      // 问问题：转成文字交给 AI 作答，不留录音
+    /** 在「创作」页原地松手：直接记成创作，不让 AI 归类。不占扇区 */
+    Writing("writing"),
 }
 
 // 扇形几何。四片各占 45°，铺满按钮上方的半圆。

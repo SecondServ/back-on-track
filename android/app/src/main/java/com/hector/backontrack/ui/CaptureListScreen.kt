@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
  * 点进来或滑进来都要过一次系统验证；切到别的筛选或别的页面就重新上锁。
  */
 enum class CaptureFilter(val label: String) {
-    Memo("备忘"), Ask("问题"), All("全部"), Meal("饮食"), Diary("日记"),
+    Memo("备忘"), Writing("创作"), Ask("问题"), All("全部"), Meal("饮食"), Diary("日记"),
 }
 
 /**
@@ -257,6 +257,8 @@ fun CaptureListScreen(
                 it.kind == sub.kind || (sub == MemoSub.Note && it.kind == "note")
             }
         }
+        // 写文章用的。只放他手动归进来的，AI 不会自己往这里分
+        CaptureFilter.Writing -> captures.filter { it.kind == "writing" }
         CaptureFilter.Ask -> captures.filter { it.kind == "ask" }
         CaptureFilter.All -> captures.filter { it.kind != "diary" }
         // 饮食按**标题上那个日期**排，不按录音时间 ——
@@ -626,6 +628,7 @@ fun kindLabel(kind: String): String = when (kind) {
     "task" -> "待办"
     "meal" -> "饮食"
     "content" -> "选题"
+    "writing" -> "创作"
     "memo", "note" -> "备忘"   // note 是旧分类，已迁到 memo
     "idea" -> "灵感"
     "diary" -> "日记"
@@ -640,6 +643,7 @@ fun KindChipPublic(kind: String) {
         "task" -> Color(0xFF2E7D32)
         "meal" -> Color(0xFFEF6C00)
         "content" -> Color(0xFFC62828)
+        "writing" -> Color(0xFF4E342E)
         "memo", "note" -> Color(0xFF1565C0)
         "idea" -> Color(0xFF6A1B9A)
         "diary" -> Color(0xFFAD1457)

@@ -71,7 +71,9 @@ Deno.serve(async (req) => {
     return json({ ok: true, due_at: dueAt, reminders: 0 });
   }
 
-  const plans = planReminders(dueAt, zone);
+  // 循环待办只排到点闹钟（每周/每月的再加一次当天预告），规则见 planReminders
+  const plans = planReminders(dueAt, zone, new Date(),
+    { kind: task.recur_kind ?? null, weekdays: task.recur_weekdays ?? null });
   if (plans.length) {
     const ins = await fetch(`${SUPA_URL}/rest/v1/reminders`, {
       method: "POST",

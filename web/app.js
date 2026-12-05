@@ -5,9 +5,9 @@
 //   #/records/<分类>/<记录id> 列表 + 打开那一条
 //   #/tasks                   待办
 
-import * as api from "./api.js?v=3";
-import { listPreview } from "./listtext.js?v=3";
-import { createEditor, renderStatic } from "./editor.js?v=3";
+import * as api from "./api.js?v=4";
+import { listPreview } from "./listtext.js?v=4";
+import { createEditor, renderStatic } from "./editor.js?v=4";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -18,12 +18,12 @@ const el = (tag, cls, text) => {
 };
 
 const FILTER_TABS = [
-  ["all", "全部"], ["memo", "备忘"], ["idea", "灵感"], ["content", "选题"],
+  ["all", "全部"], ["memo", "备忘"], ["writing", "创作"], ["idea", "灵感"], ["content", "选题"],
   ["diary", "日记"], ["meal", "饮食"], ["ask", "提问"],
 ];
 
 export function kindLabel(kind) {
-  return ({ task: "待办", meal: "饮食", content: "选题", memo: "备忘", note: "备忘",
+  return ({ task: "待办", meal: "饮食", content: "选题", writing: "创作", memo: "备忘", note: "备忘",
     idea: "灵感", diary: "日记", ask: "问题", inbox: "待分类" })[kind] ?? (kind ? "待分类" : "处理中");
 }
 

@@ -40,6 +40,8 @@ enum class TalkPhase { Idle, Recording, Working }
 fun BoxScope.TalkOverlay(
     /** 在「待办」页录音：跳过分类选择，直接建待办 */
     todoMode: Boolean,
+    /** 在「创作」页录音：原地松手直接记成创作（开始写一篇新文章） */
+    writingMode: Boolean = false,
     /** 条目刚创建（几百毫秒内）—— 列表该刷新并滚到顶部让用户看见 */
     onCaptureCreated: () -> Unit,
     /** 转写分析完成（约十秒后）—— 只刷新内容，不要再挪动列表位置 */
@@ -89,7 +91,11 @@ fun BoxScope.TalkOverlay(
     fun end(raw: TalkAction) {
         if (phase != TalkPhase.Recording) return
         // 在待办页原地松手 = 直接建待办，不弹分类选项
-        val action = if (todoMode && raw == TalkAction.Send) TalkAction.Todo else raw
+        val action = when {
+            todoMode && raw == TalkAction.Send -> TalkAction.Todo
+            writingMode && raw == TalkAction.Send -> TalkAction.Writing
+            else -> raw
+        }
         val result = recorder.stop()
 
         if (action == TalkAction.Cancel) {
@@ -126,6 +132,7 @@ fun BoxScope.TalkOverlay(
                 onStatus(when (action) {
                     TalkAction.Todo -> "已送去待办，处理中…"
                     TalkAction.Meal -> "已记为饮食，处理中…"
+                    TalkAction.Writing -> "已记为创作，处理中…"
                     else -> null
                 })
                 onCaptureCreated()
@@ -136,6 +143,7 @@ fun BoxScope.TalkOverlay(
                 when (action) {
                     TalkAction.Todo -> { onWentToTasks(); onStatus("待办已创建") }
                     TalkAction.Meal -> onStatus("已记入饮食")
+                    TalkAction.Writing -> onStatus(null)
                     else -> onStatus(null)
                 }
             } catch (e: Exception) {

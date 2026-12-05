@@ -167,8 +167,8 @@ fun SettingsScreen(
                 supportingContent = {
                     Text(
                         if (nudgePerDay <= 0) "已关闭"
-                        else "每天上午 10 点，从记下来超过 7 天还没做的待办里挑 $nudgePerDay 条推给你，" +
-                            "最久没推过的优先，轮着来。循环待办和设了闹钟的不在此列 —— 它们自己会响"
+                        else "每天上午 10 点，从记下来超过 7 天还没做的待办里随机挑 $nudgePerDay 条推给你，" +
+                            "放得越久越容易被抽到。循环待办和设了闹钟的不在此列 —— 它们自己会响"
                     )
                 },
             )
@@ -176,7 +176,7 @@ fun SettingsScreen(
                 Modifier.padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                listOf(0 to "关闭", 1 to "每天 1 条", 2 to "每天 2 条").forEach { (n, t) ->
+                listOf(0 to "关闭", 1 to "1 条", 2 to "2 条", 3 to "3 条").forEach { (n, t) ->
                     FilterChip(
                         selected = nudgePerDay == n,
                         onClick = {

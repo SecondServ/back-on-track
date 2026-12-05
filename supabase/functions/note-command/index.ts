@@ -145,8 +145,11 @@ Deno.serve(async (req) => {
   const promptText = chosen?.prompt ?? instruction.trim();
   const label = chosen?.label ?? instruction.trim();
   // 只有「研究」和语音指令需要联网：整理/美化/翻译都是纯文本加工，
-  // 让它去搜反而会跑题，还白花时间
-  const needsWeb = action === "extra" && kind === "idea" || !action;
+  // 让它去搜反而会跑题，还白花时间。
+  // 「创作」里的语音指令也不联网：那里说的都是「这段改顺」「接着往下写」，
+  // 纯改文字，开着搜索只会让它多想、出结果更慢
+  const needsWeb = (action === "extra" && kind === "idea") ||
+    (!action && kind !== "writing");
 
   const profile = await loadProfile(SUPA_URL, H);
   const system = profile?.body?.trim()

@@ -201,6 +201,7 @@ export const FILTERS = {
   memo: ["or(kind.in.(memo,note,inbox),kind.is.null)"],
   idea: ["kind.eq.idea"],
   content: ["kind.eq.content"],
+  writing: ["kind.eq.writing"],
   diary: ["kind.eq.diary"],
   meal: ["kind.eq.meal"],
   ask: ["kind.eq.ask"],

@@ -9,7 +9,7 @@ object AppPrefs {
     private const val KEY_SORT_DESC = "capture_sort_desc"
     private const val KEY_PROFILE_PROMPTED = "profile_prompted"
     /** 旧的「每隔几天」已经弃用，换新 key，免得把 7 天读成「每天推 7 条」 */
-    private const val KEY_NUDGE_COUNT = "nudge_per_day"
+    private const val KEY_NUDGE_COUNT = "nudge_per_day_v2"
     private const val KEY_DEEP_THINK = "deep_think"
     private const val KEY_AI_PROVIDER = "ai_provider"
     private const val KEY_TASK_SORT = "task_sort"
@@ -38,11 +38,12 @@ object AppPrefs {
         prefs(ctx).edit().putBoolean(KEY_PROFILE_PROMPTED, done).apply()
 
     /**
-     * 每日轻推每天推几条积压的待办：0 = 关，1 或 2。默认 1。
+     * 每日轻推每天推几条积压的待办：0 = 关，1~3。默认 3。
+     * （2026-12 从「默认 1、最多 2」改成默认 3，换了个键名，旧的设置不再沿用）
      * 「记下来了但不做」是 PRD 里的另一半痛点 —— 没有时间点的待办不推一把，
      * 就会在列表里躺到天荒地老；但一次推一长串又没人看，所以每天只挑一两条。
      */
-    fun nudgePerDay(ctx: Context): Int = prefs(ctx).getInt(KEY_NUDGE_COUNT, 1)
+    fun nudgePerDay(ctx: Context): Int = prefs(ctx).getInt(KEY_NUDGE_COUNT, 3)
 
     fun setNudgePerDay(ctx: Context, n: Int) =
         prefs(ctx).edit().putInt(KEY_NUDGE_COUNT, n).apply()

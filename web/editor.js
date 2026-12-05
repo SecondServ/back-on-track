@@ -5,7 +5,7 @@
 // 存的时候把这些 div 翻译回 listtext.js 里约定的那串文字，读的时候反过来。
 // 方框和圆点是用 CSS 画在行首的，不占正文里的字。
 
-import { parseLine, formatLine, parseInline } from "./listtext.js?v=3";
+import { parseLine, formatLine, parseInline } from "./listtext.js?v=4";
 
 const LINE = "rt-line";
 

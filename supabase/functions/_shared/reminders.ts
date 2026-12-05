@@ -31,16 +31,55 @@ const MINUTE_TIERS = [
 
 const REMIND_HOUR = 9; // 本地时间早上 9 点
 
+/** 循环规则里跟提醒有关的那两样 */
+export interface RecurLite {
+  kind: string | null;
+  weekdays?: number[] | null;
+}
+
+/**
+ * 循环待办的提醒要少得多（2026-12 他提的）：
+ * 循环的事印象本来就深，到点那一下闹钟就够了，前面一串预告天天弹只是打扰。
+ *
+ * - 每天的（以及「每周好几天」这种跟每天差不多的）：只留到点闹钟
+ * - 每周一次 / 每月一次：隔得久容易忘，到期那天早上 9 点预告一次 + 到点闹钟。
+ *   如果到点本身就在早上 9 点之前，预告挪到前一天早上 9 点
+ */
+function planRecurring(due: Date, tz: string, now: Date, rec: RecurLite): ReminderPlan[] {
+  const sparse = rec.kind === "monthly" ||
+    (rec.kind === "weekly" && (rec.weekdays?.length ?? 0) <= 1);
+  const plans: { at: number; body: string; style: "notify" | "alarm" }[] = [];
+  if (sparse) {
+    const [y, m, d] = localYmd(due, tz);
+    let at = zonedTime(y, m, d, REMIND_HOUR, tz).getTime();
+    let body = "今天截止";
+    if (at >= due.getTime()) {
+      const prev = new Date(Date.UTC(y, m - 1, d) - 86400000);
+      at = zonedTime(prev.getUTCFullYear(), prev.getUTCMonth() + 1, prev.getUTCDate(),
+        REMIND_HOUR, tz).getTime();
+      body = "明天截止";
+    }
+    if (at > now.getTime()) plans.push({ at, body, style: "notify" });
+  }
+  plans.push({ at: due.getTime(), body: "到时间了", style: "alarm" });
+  return plans.map((c, i) => ({
+    fire_at: new Date(c.at).toISOString(), tier: i + 1, body: c.body, style: c.style,
+  }));
+}
+
 export function planReminders(
   dueAt: string | null,
   tz: string,
   now: Date = new Date(),
+  recur: RecurLite | null = null,
 ): ReminderPlan[] {
   if (!dueAt) return [];
 
   const due = new Date(dueAt);
   if (Number.isNaN(due.getTime())) return [];
   if (due.getTime() <= now.getTime()) return []; // 已经过期，排提醒没意义
+
+  if (recur?.kind) return planRecurring(due, tz, now, recur);
 
   const [y, m, d] = localYmd(due, tz);
   const candidates: { at: number; body: string; style: "notify" | "alarm" }[] = [];
