@@ -5,9 +5,9 @@
 //   #/records/<分类>/<记录id> 列表 + 打开那一条
 //   #/tasks                   待办
 
-import * as api from "./api.js?v=2";
-import { listPreview } from "./listtext.js?v=2";
-import { createEditor, renderStatic } from "./editor.js?v=2";
+import * as api from "./api.js?v=3";
+import { listPreview } from "./listtext.js?v=3";
+import { createEditor, renderStatic } from "./editor.js?v=3";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -389,7 +389,7 @@ function renderDetail() {
     const bar = el("div", "editbar");
     const size = el("select", "tool-select");
     size.title = "字号";
-    for (const [v, label] of [["p", "正文"], ["h2", "小标题"], ["h1", "大标题"]]) {
+    for (const [v, label] of [["p", "正文"], ["h3", "小标题"], ["h2", "中标题"], ["h1", "大标题"]]) {
       const o = el("option", null, label); o.value = v; size.append(o);
     }
     size.addEventListener("change", () => { ed.setBlock(size.value); ed.el.focus(); updateToolbar(); });
@@ -451,7 +451,7 @@ function updateToolbar() {
   if (!doc.ed) return;
   const s = doc.ed.state();
   const size = $("tool-size");
-  if (size) size.value = s.block === "h1" || s.block === "h2" ? s.block : "p";
+  if (size) size.value = ["h1", "h2", "h3"].includes(s.block) ? s.block : "p";
   $("tool-bold")?.classList.toggle("on", !!s.bold);
   document.querySelectorAll(".tool-align").forEach((b) => b.classList.toggle("on", b.dataset.align === s.align));
   document.querySelector(".tool-check")?.classList.toggle("on", s.block === "check");

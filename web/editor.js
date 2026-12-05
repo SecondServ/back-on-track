@@ -5,7 +5,7 @@
 // 存的时候把这些 div 翻译回 listtext.js 里约定的那串文字，读的时候反过来。
 // 方框和圆点是用 CSS 画在行首的，不占正文里的字。
 
-import { parseLine, formatLine, parseInline } from "./listtext.js?v=2";
+import { parseLine, formatLine, parseInline } from "./listtext.js?v=3";
 
 const LINE = "rt-line";
 
@@ -360,7 +360,7 @@ export function createEditor(text, onChange) {
     changed();
   }
 
-  /** 字号：p 正文 / h1 大标题 / h2 小标题 */
+  /** 字号：p 正文 / h1 大标题 / h2 中标题 / h3 小标题 */
   function setBlock(block) {
     const lines = selectedLines(el);
     for (const l of lines) setAttrs(l, { ...attrsOf(l), block, checked: false, indent: 0 });

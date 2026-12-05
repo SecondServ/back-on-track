@@ -3,7 +3,7 @@
 // 跟 Android 端 net/Api.kt 一样，刻意不用任何第三方库：浏览器自带的 fetch 就够了。
 // 表、字段、过滤写法都照抄 Api.kt，两边改的是同一个数据库。
 
-import { SUPABASE_URL, SUPABASE_ANON_KEY, AUDIO_BUCKET } from "./config.js?v=2";
+import { SUPABASE_URL, SUPABASE_ANON_KEY, AUDIO_BUCKET } from "./config.js?v=3";
 
 export class ApiError extends Error {
   constructor(status, body) {

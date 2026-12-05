@@ -14,8 +14,8 @@ import org.junit.Test
 class ListTextTest {
 
     @Test fun previewHidesAllMarkers() {
-        val text = "{居中} # 大**标题**\n## 小标题\n{居右} - [x] 交房租\n- 要点\n普通**粗**字"
-        assertEquals("大标题\n小标题\n✓ 交房租\n· 要点\n普通粗字", listPreview(text))
+        val text = "{居中} # 大**标题**\n## 中标题\n### 小标题\n#### 不是标题\n{居右} - [x] 交房租\n- 要点\n普通**粗**字"
+        assertEquals("大标题\n中标题\n小标题\n#### 不是标题\n✓ 交房租\n· 要点\n普通粗字", listPreview(text))
     }
 
     /** 在文字末尾敲一个回车，返回处理后的结果 */

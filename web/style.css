@@ -192,7 +192,8 @@ input[type=email], input[type=password], input[type=search] {
 .rt-line[data-align=center] { text-align: center; }
 .rt-line[data-align=right] { text-align: right; }
 .rt-line[data-block=h1] { font-size: 1.6em; font-weight: 700; line-height: 1.4; margin: .5em 0 .2em; }
-.rt-line[data-block=h2] { font-size: 1.25em; font-weight: 700; line-height: 1.5; margin: .4em 0 .1em; }
+.rt-line[data-block=h2] { font-size: 1.35em; font-weight: 700; line-height: 1.45; margin: .45em 0 .15em; }
+.rt-line[data-block=h3] { font-size: 1.15em; font-weight: 700; line-height: 1.55; margin: .35em 0 .1em; }
 .rt-line b { font-weight: 700; }
 /* 方框和圆点画在行首：靠左时挂在左边空白里，换行的字跟正文对齐；居中 / 靠右时跟着字走 */
 .rt-line[data-block=check], .rt-line[data-block=bullet] { padding-left: 1.7em; }
@@ -218,7 +219,7 @@ input[type=email], input[type=password], input[type=search] {
   position: static; display: inline-block; vertical-align: -.1em; margin-right: .55em;
 }
 .rt-line[data-align=center][data-block=bullet]::before, .rt-line[data-align=right][data-block=bullet]::before { vertical-align: .2em; }
-.rt-line[data-align][data-block=p]::before, .rt-line[data-block=h1]::before, .rt-line[data-block=h2]::before { content: none; }
+.rt-line[data-align][data-block=p]::before, .rt-line[data-block=h1]::before, .rt-line[data-block=h2]::before, .rt-line[data-block=h3]::before { content: none; }
 
 .conflict {
   margin: 10px 0; padding: 12px 14px;

@@ -53,7 +53,7 @@ import androidx.compose.ui.unit.em
  *
  * 网页版（web/listtext.js）还能加这几种格式，规则两边完全一样，手机上照样显示：
  *   「{居中} 」「{居右} 」行首的对齐记号（可以跟标题、清单叠在一起：「{居中} # 标题」）
- *   「# 大标题」「## 小标题」字号三档，不写就是正文
+ *   「# 大标题」「## 中标题」「### 小标题」字号四档，不写就是正文
  *   「**加粗**」
  * 记号同样画成透明、而且缩到几乎没有宽度 —— 不然加粗的字两边会空出一截。
  */
@@ -73,7 +73,7 @@ private data class Marker(
 }
 
 private val ALIGN_RE = Regex("""^\{(居中|居右)\} """)
-private val HEADING_RE = Regex("""^(#{1,2}) """)
+private val HEADING_RE = Regex("""^(#{1,3}) """)
 private val BOLD_RE = Regex("""\*\*(.+?)\*\*""")
 
 /** 行首对齐记号占几个字；没有就是 0 */
@@ -86,7 +86,7 @@ private fun alignOf(line: String): androidx.compose.ui.text.style.TextAlign? =
         else -> null
     }
 
-/** 标题级别（1 大标题 / 2 小标题）和记号长度（「# 」「## 」），不是标题返回 null */
+/** 标题级别（1 大标题 / 2 中标题 / 3 小标题）和记号长度（「# 」「## 」「### 」），不是标题返回 null */
 private fun headingOf(line: String): Pair<Int, Int>? {
     val rest = line.substring(alignLen(line))
     val m = HEADING_RE.find(rest) ?: return null
@@ -174,7 +174,7 @@ class ListVisualTransformation(private val dim: Color) : VisualTransformation {
                 if (lead > 0) hideMarker(start, start + lead, shrink = hasContent)
                 if (heading != null) {
                     hideMarker(start + lead, start + contentStart, shrink = hasContent)
-                    addStyle(SpanStyle(fontSize = if (heading.first == 1) 1.5.em else 1.2.em,
+                    addStyle(SpanStyle(fontSize = when (heading.first) { 1 -> 1.5.em; 2 -> 1.3.em; else -> 1.12.em },
                         fontWeight = FontWeight.Bold), start + contentStart, start + line.length)
                 }
                 for (b in BOLD_RE.findAll(line)) {

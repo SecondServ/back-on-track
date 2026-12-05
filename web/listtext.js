@@ -4,8 +4,9 @@
 // 存的是一串普通文字（Markdown 写法 + 一个自己约定的对齐记号），一行一段：
 //
 //   {居中} 这一行居中        对齐记号只能在行首；{居右} 是靠右，不写就是靠左
-//   # 大标题                 字号三档：# 大标题、## 小标题、不写就是正文
-//   ## 小标题
+//   # 大标题                 字号四档：# 大标题、## 中标题、### 小标题、不写就是正文
+//   ## 中标题
+//   ### 小标题
 //   - [ ] 买牛奶             没打勾的方框
 //   - [x] 交房租             打了勾的方框
 //   - 一个要点               圆点（「• 」开头也算），前面可以有空格缩进
@@ -16,14 +17,14 @@
 
 export const ALIGN_MARK = { center: "{居中} ", right: "{居右} " };
 const ALIGN_RE = /^\{(居中|居右)\} /;
-const HEADING_RE = /^(#{1,2}) /;
+const HEADING_RE = /^(#{1,3}) /;
 const CHECK_RE = /^(\s*)- \[( |x|X)\] /;
 const BULLET_RE = /^(\s*)[-•] /;
 const BOLD_RE = /\*\*(.+?)\*\*/g;
 
 /**
  * 拆一行：{ align, block, checked, indent, content }
- * block ∈ p（正文）| h1 | h2 | check | bullet；content 是去掉行首记号之后剩下的（还带着 ** 加粗）
+ * block ∈ p（正文）| h1 | h2 | h3 | check | bullet；content 是去掉行首记号之后剩下的（还带着 ** 加粗）
  */
 export function parseLine(line) {
   let align = "left";
@@ -31,7 +32,7 @@ export function parseLine(line) {
   const a = ALIGN_RE.exec(rest);
   if (a) { align = a[1] === "居中" ? "center" : "right"; rest = rest.slice(a[0].length); }
   let m = HEADING_RE.exec(rest);
-  if (m) return { align, block: m[1].length === 1 ? "h1" : "h2", checked: false, indent: 0, content: rest.slice(m[0].length) };
+  if (m) return { align, block: `h${m[1].length}`, checked: false, indent: 0, content: rest.slice(m[0].length) };
   m = CHECK_RE.exec(rest);
   if (m) return { align, block: "check", checked: m[2] !== " ", indent: m[1].length, content: rest.slice(m[0].length) };
   m = BULLET_RE.exec(rest);
@@ -46,6 +47,7 @@ export function formatLine({ align = "left", block = "p", checked = false, inden
   switch (block) {
     case "h1": return lead + "# " + content;
     case "h2": return lead + "## " + content;
+    case "h3": return lead + "### " + content;
     case "check": return lead + pad + (checked ? "- [x] " : "- [ ] ") + content;
     case "bullet": return lead + pad + "- " + content;
     default: return lead + content;
