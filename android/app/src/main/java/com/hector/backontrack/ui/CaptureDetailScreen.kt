@@ -168,6 +168,10 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
     var savedVersion by remember { mutableIntStateOf(0) }
     // 两边都改了：另一边存进库里的那一版。非空时弹框让他选，自动保存暂停
     var conflict by remember { mutableStateOf<Capture?>(null) }
+    // 最近几次发出去的正文。网络慢的时候，一次保存可能已经写进库、回执还没到
+    // （或者他接着打字把这次保存取消了），这时轮询看到版本号变了、正文是「我刚发的那版」，
+    // 不能当成另一边改的 —— 之前就是这样，在外面用流量时一直误弹冲突框
+    val sentTexts = remember(captureId) { ArrayDeque<String>() }
     // 撤销 / 重做。自动保存会把误删立刻存上去，有它才找得回来
     val history = remember(captureId) { EditHistory() }
     // 没送出去、存在手机里等重试的录音
@@ -223,8 +227,9 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
             val fresh = capture
             val server = fresh?.correctedText
             val dirty = draft != null && draft?.text != savedText
+            val mineEcho = server != null && server in sentTexts
             if (dirty && savedText != null && server != null &&
-                server != savedText && server != draft?.text
+                server != savedText && server != draft?.text && !mineEcho
             ) {
                 // 另一边改过，我这边也有没存的改动：谁都不盖谁，弹框让他选
                 conflict = fresh
@@ -249,6 +254,9 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
         val text = draft?.text ?: return
         if (text == savedText || conflict != null) return
         saveHint = "保存中…"
+        sentTexts.remove(text)
+        sentTexts.addLast(text)
+        while (sentTexts.size > 8) sentTexts.removeFirst()
         try {
             val v = Api.updateCaptureText(captureId, text, savedVersion)
             if (v != null) {
@@ -261,6 +269,7 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
                 saveHint = null
                 load()
                 if (conflict == null && draft?.text != savedText) {
+                    sentTexts.addLast(draft!!.text)
                     Api.updateCaptureText(captureId, draft!!.text, savedVersion)?.let {
                         savedText = draft!!.text
                         savedVersion = it

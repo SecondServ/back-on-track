@@ -342,6 +342,7 @@ async function openDetail(id) {
   }
 
   doc.capture = c;
+  doc.sent = [];
   doc.saved = textOf(c);
   doc.version = c.text_version ?? 0;
   renderDetail();
@@ -507,6 +508,8 @@ async function flushSave() {
   const text = doc.ed.getText();
   if (text === doc.saved) return;
   setHint("保存中…");
+  // 记下发出去的正文：慢网下回执没到、轮询先看到了这一版，得认出是自己存的
+  doc.sent = [...(doc.sent ?? []).filter((t) => t !== text), text].slice(-8);
   doc.saving = (async () => {
     try {
       const v = await api.updateCaptureText(c.id, text, doc.version);
@@ -576,6 +579,14 @@ async function checkRemote(force) {
       else renderDetail();
       syncListRow(c.id, theirs);
       setHint("已同步另一边的修改");
+      return;
+    }
+    if ((doc.sent ?? []).includes(theirs)) {
+      // 库里那版是我自己刚发出去的（回执慢了一步），不是另一边改的：认下版本号，接着存
+      Object.assign(c, fresh);
+      doc.saved = theirs;
+      doc.version = fresh.text_version;
+      scheduleSave();
       return;
     }
     // 两边都改了：停下自动保存，让人来选

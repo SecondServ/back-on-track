@@ -54,17 +54,17 @@ enum class CaptureFilter(val label: String) {
 }
 
 /**
- * 「备忘」这一档里的三个题材。null 表示三个都看。
+ * 「备忘」这一档里的几个题材（创作也在，顶栏另有一格单看它）。null 表示全都看。
  *
  * 它们不再各占顶栏一格 —— 顶栏留给真正常用的几个大类，
  * 细分收进二级菜单：已经停在「备忘」上时再点一下就展开。
  */
 enum class MemoSub(val kind: String, val label: String) {
-    Content("content", "选题"), Idea("idea", "灵感"), Note("memo", "备忘"),
+    Content("content", "选题"), Idea("idea", "灵感"), Note("memo", "备忘"), Writing("writing", "创作"),
 }
 
 /** 「备忘」这一档收哪些 kind。note 是迁到 memo 之前的老分类 */
-private val MEMO_GROUP = setOf("memo", "note", "content", "idea", "inbox")
+private val MEMO_GROUP = setOf("memo", "note", "content", "idea", "writing", "inbox")
 
 /**
  * 记录页里「要跨过详情页活下来」的那几样状态。
@@ -355,7 +355,7 @@ fun CaptureListScreen(
                                         onDismissRequest = { subMenu = false },
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text("三个都看") },
+                                            text = { Text("全都看") },
                                             onClick = { memoSub = null; subMenu = false },
                                         )
                                         MemoSub.entries.forEach { sub ->
