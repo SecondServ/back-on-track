@@ -76,6 +76,9 @@ import kotlinx.coroutines.launch
  * 结果附在正文**下面**，原话一个字不动。只给「写下来是为了再加工」的那几类
  * 开这个口子：日记和饮食是流水记录，提问本身就是对话，都不需要。
  */
+/** 预设按钮产出的卡片，instruction 存的是这些标签（见 note-command 的 preset） */
+private val PRESET_LABELS = setOf("整理", "美化", "研究", "英文版")
+
 private val COMMAND_KINDS = setOf("idea", "memo", "note", "content", "writing")
 
 /**
@@ -1015,6 +1018,27 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
                                             }
                                         }) {
                                             Text("替换原文",
+                                                style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                    // 语音指令的结果才有：把他**原本说的那段话**（转写原样）接上去。
+                                    // AI 改得不合意时，不用它，直接要自己的原话。
+                                    // 按钮（整理 / 美化…）产出的卡片 instruction 只是个标签，没有原话可追加
+                                    if (out.instruction !in PRESET_LABELS && out.instruction.isNotBlank()) {
+                                        TextButton(onClick = {
+                                            scope.launch {
+                                                val cur = draft ?: return@launch
+                                                history.checkpoint(cur)
+                                                val body = cur.text.trimEnd()
+                                                val raw = out.instruction.trim()
+                                                val merged = if (body.isEmpty()) raw else body + "\n\n" + raw
+                                                draft = TextFieldValue(merged, TextRange(merged.length))
+                                                saveNow()
+                                                runCatching { Api.deleteNoteOutput(out.id) }
+                                                outputs = outputs.filterNot { it.id == out.id }
+                                            }
+                                        }) {
+                                            Text("追加原话",
                                                 style = MaterialTheme.typography.labelMedium)
                                         }
                                     }

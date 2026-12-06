@@ -112,6 +112,31 @@ function preset(action: string, kind: string): { label: string; prompt: string }
   return null;
 }
 
+/**
+ * 「创作」里的语音：先判断是口述还是指令。
+ * 口述 = 把他刚说的话理顺成可以直接接在文章后面的一段，**不是**替他写。
+ */
+function dictatePrompt(spoken: string): string {
+  return `下面引号里是他刚刚口述的一段话（语音转写，可能有口误、重复、语病）。
+
+先判断它是哪一种：
+A. **口述的正文**（绝大多数情况）：他在接着写这篇文章，这段话本身就是下一段内容。
+B. **对你的要求**：明确在让你做事，比如「把上一段改短」「帮我想个标题」「翻成英文」。
+
+如果是 A，只做最小程度的整理：
+- 改掉语病、口误、重复和说岔了又改口的部分，补好标点，该分段就分段
+- **不要添加原话里没有的内容**：不加情节、细节、比喻、感想、总结，也不要续写
+- **不要换掉他的用词**去追求文采，保留他的语气和说话习惯，中英混说照旧
+- 输出的字数应该跟原话差不多（去掉口癖之后通常还会略短一点），**绝不能明显变长**
+- 前面的文章只用来帮你理解上下文（人名、称呼、前后衔接），不要去改它，也不要复述它
+- 只输出整理好的这一段
+
+如果是 B，就照他的要求做。
+
+他说的话：
+「${spoken}」`;
+}
+
 Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
   const auth = req.headers.get("Authorization");
@@ -142,7 +167,11 @@ Deno.serve(async (req) => {
   // 按钮走预设提示词；语音下的指令按原样用
   const chosen = action ? preset(action, kind) : null;
   if (action && !chosen) return json({ error: "unknown_action" }, 400);
-  const promptText = chosen?.prompt ?? instruction.trim();
+  // 「创作」里按住说的，绝大多数不是在下指令，而是**口述下一段正文**。
+  // 通用提示词把它当「指令」，又看到前面一大篇文章，就容易顺着往下写、越写越长
+  // （说 50 字回 200 字）。所以这里明确告诉它：这是口述，只理顺、不加东西、字数跟原话差不多
+  const promptText = chosen?.prompt ??
+    (kind === "writing" ? dictatePrompt(instruction.trim()) : instruction.trim());
   const label = chosen?.label ?? instruction.trim();
   // 只有「研究」和语音指令需要联网：整理/美化/翻译都是纯文本加工，
   // 让它去搜反而会跑题，还白花时间。
