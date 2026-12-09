@@ -470,3 +470,29 @@ fun ListToolbar(onCheck: () -> Unit, onBullet: () -> Unit, modifier: Modifier = 
         }
     }
 }
+
+/** 英文单词 / 数字：连在一起的算一个，带撇号或连字符的（don't、one-on-one）也算一个 */
+private val LATIN_WORD_RE = Regex("""[A-Za-z0-9]+(?:['’\-][A-Za-z0-9]+)*""")
+
+/**
+ * 字数，按中文写作的习惯数：一个汉字算 1，一个英文单词（或一串数字）算 1，
+ * 标点、空格、换行不算。
+ *
+ * 先过一遍 listPreview，把对齐「{居中}」、标题 #、加粗 **、清单方框这些格式记号去掉 ——
+ * 尤其「{居中}」本身是两个汉字，不去掉每个居中的行都会多算两个字。
+ */
+fun wordCount(text: String): Int {
+    val plain = listPreview(text)
+    var han = 0
+    var i = 0
+    while (i < plain.length) {
+        val cp = plain.codePointAt(i)
+        val script = Character.UnicodeScript.of(cp)
+        if (script == Character.UnicodeScript.HAN ||
+            script == Character.UnicodeScript.HIRAGANA ||
+            script == Character.UnicodeScript.KATAKANA ||
+            script == Character.UnicodeScript.HANGUL) han++
+        i += Character.charCount(cp)
+    }
+    return han + LATIN_WORD_RE.findAll(plain).count()
+}

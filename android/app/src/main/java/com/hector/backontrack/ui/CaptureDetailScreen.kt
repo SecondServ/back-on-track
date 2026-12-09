@@ -789,6 +789,15 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
                     Text(formatCreatedAt(c.createdAt),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // 创作类显示字数：写文章要知道写了多长。跟着正文实时变，
+                    // 正在改的那版（draft）优先，没在改就用存好的正文
+                    if (c.kind == "writing") {
+                        val body = draft?.text ?: c.correctedText ?: c.finalText ?: ""
+                        val n = remember(body) { wordCount(body) }
+                        Text(" · %,d 字".format(n),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     // 饮食/日记可以指定这条说的是哪天的事。补记过的用醒目色标出来，
                     // 免得你看着「昨天」的数据以为是今天的
                     if (c.kind in DATED_KINDS) {
