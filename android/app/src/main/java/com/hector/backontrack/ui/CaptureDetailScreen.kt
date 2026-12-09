@@ -700,6 +700,23 @@ fun CaptureDetailScreen(captureId: String, onBack: () -> Unit) {
             TopAppBar(
                 title = { Text(capture?.summary ?: "语音记录", maxLines = 1) },
                 navigationIcon = { TextButton(onClick = onBack) { Text("← 返回") } },
+                actions = {
+                    // 一键到底：长文从头滑到尾太费劲。已经在底部时变成「回到顶部」，
+                    // 同一个位置来回跳。内容不够一屏（没得滚）就不显示
+                    if (capture != null && scrollState.maxValue > 0) {
+                        val atBottom = scrollState.value >= scrollState.maxValue - 8
+                        IconButton(onClick = {
+                            scope.launch {
+                                scrollState.animateScrollTo(if (atBottom) 0 else scrollState.maxValue)
+                            }
+                        }) {
+                            Icon(
+                                painterResource(if (atBottom) R.drawable.ic_to_top else R.drawable.ic_to_bottom),
+                                contentDescription = if (atBottom) "回到顶部" else "到底部",
+                            )
+                        }
+                    }
+                },
             )
         },
     ) { pad ->

@@ -38,6 +38,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hector.backontrack.AppPrefs
+import com.hector.backontrack.R
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import com.hector.backontrack.net.Api
 import com.hector.backontrack.net.Capture
 import kotlinx.coroutines.delay
@@ -81,6 +93,9 @@ class CaptureListUi {
     /** 上次已经为哪个筛选做过「滚回顶部 + 滑入动画」。从详情页回来筛选没变，就别再做一遍 */
     var shownFilter: CaptureFilter? = null
     val listState = LazyListState()
+    /** 搜索框开着没有、里面写了什么。点进一篇再回来，搜索结果还在 */
+    var searching by mutableStateOf(false)
+    var query by mutableStateOf("")
 
     /** App 退到后台：日记重新上锁 */
     fun lock() {
@@ -153,6 +168,8 @@ fun CaptureListScreen(
     var editing by remember { mutableStateOf(false) }
     // 抖动时按返回，退的是这个状态，而不是整个页面
     BackHandler(editing) { editing = false }
+    // 搜索开着时按返回，先关搜索
+    BackHandler(!editing && ui.searching) { ui.searching = false; ui.query = "" }
     var newestFirst by remember { mutableStateOf(AppPrefs.captureSortDesc(context)) }
     // 每次进这个页面重新读一次，从设置里改完回来能立刻生效
     // 「备忘」里选中的题材。null = 三个题材都显示（相当于原来的「默认」）
@@ -272,6 +289,11 @@ fun CaptureListScreen(
             if (diaryUnlocked) captures.filter { it.kind == "diary" } else emptyList()
     }
 
+    // 搜索：在当前筛选的结果里再按关键词筛。空格隔开的几个词要同时出现（不分先后、不分大小写），
+    // 标题和正文都算。日记没解锁时 shown 本来就是空的，搜不到日记，不会泄露
+    val terms = searchTerms(ui.query)
+    val results = if (terms.isEmpty()) shown else shown.filter { matchesAll(it, terms) }
+
     Column(modifier.fillMaxSize()) {
         if (offline) {
             Surface(color = MaterialTheme.colorScheme.surfaceVariant,
@@ -371,6 +393,15 @@ fun CaptureListScreen(
                             }
                         }
                     }
+                    IconButton(onClick = {
+                        if (ui.searching) { ui.searching = false; ui.query = "" }
+                        else ui.searching = true
+                    }) {
+                        Icon(painterResource(if (ui.searching) R.drawable.ic_close else R.drawable.ic_search),
+                            contentDescription = if (ui.searching) "关掉搜索" else "搜索",
+                            tint = if (ui.searching) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     TextButton(onClick = {
                         newestFirst = !newestFirst
                         AppPrefs.setCaptureSortDesc(context, newestFirst)
@@ -379,6 +410,9 @@ fun CaptureListScreen(
                             style = MaterialTheme.typography.labelMedium)
                     }
                 }
+            }
+            if (ui.searching && !editing) {
+                SearchField(ui.query, { ui.query = it }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
             Spacer(Modifier.height(4.dp))
         }
@@ -393,6 +427,21 @@ fun CaptureListScreen(
                     Text("按住下面的按钮说话",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center)
+                }
+            } else if (shown.isNotEmpty() && results.isEmpty()) {
+                // 搜了没结果：告诉他在哪儿搜的，以及还能去哪儿再找
+                FilterSwipe(onSwitch = { step(it) }, modifier = Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
+                        Text(
+                            "「${ui.query.trim()}」在「${filter.label}」里没找到" +
+                                when (filter) {
+                                    CaptureFilter.All -> "\n日记不在「全部」里，要搜日记请切到「日记」"
+                                    CaptureFilter.Diary -> ""
+                                    else -> "\n左右滑换个分类，或者切到「全部」再搜"
+                                },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center)
+                    }
                 }
             } else if (shown.isEmpty()) {
                 // 这里最需要能划回去：空列表上没有卡片可划，手势就挂在整块空白上
@@ -422,7 +471,12 @@ fun CaptureListScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    itemsIndexed(shown, key = { _, c -> c.id }) { i, c ->
+                    if (terms.isNotEmpty()) item(key = "search-count") {
+                        Text("找到 ${results.size} 条",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    itemsIndexed(results, key = { _, c -> c.id }) { i, c ->
                         WiggleSwipeItem(
                             editing = editing,
                             index = i,
@@ -433,6 +487,7 @@ fun CaptureListScreen(
                         ) {
                             CaptureCard(
                                 capture = c,
+                                terms = terms,
                                 // 抖动时点卡片＝退出抖动，不是打开笔记 —— 免得想删反而点进去了
                                 onClick = {
                                     if (editing) editing = false else onOpenCapture(c.id)
@@ -590,9 +645,11 @@ private fun WiggleSwipeItem(
 @Composable
 private fun CaptureCard(
     capture: Capture,
+    terms: List<String>,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
+    val hl = MaterialTheme.colorScheme.primary
     Card(
         modifier = Modifier.fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
@@ -602,7 +659,8 @@ private fun CaptureCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 capture.kind?.let { KindChipPublic(it); Spacer(Modifier.width(8.dp)) }
                 Text(
-                    capture.summary ?: if (capture.stalled) "处理失败，点进去可以重试" else "转写中…",
+                    highlight(capture.summary ?: if (capture.stalled) "处理失败，点进去可以重试" else "转写中…",
+                        terms, hl),
                     style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.weight(1f),
                 )
@@ -617,11 +675,78 @@ private fun CaptureCard(
             }
             (capture.correctedText ?: capture.finalText)?.let {
                 Spacer(Modifier.height(6.dp))
-                // 清单的 Markdown 标记换成看得懂的样子，不露出方括号
-                Text(listPreview(it), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+                // 清单的 Markdown 标记换成看得懂的样子，不露出方括号。
+                // 搜索时从命中的那句附近开始显示，不然关键词常常在第二行之后、看不到
+                Text(highlight(snippetAround(listPreview(it), terms), terms, hl),
+                    style = MaterialTheme.typography.bodyMedium, maxLines = 2)
             }
         }
     }
+}
+
+/** 搜索框里的字拆成关键词：空格（中英文空格都算）隔开，去掉空的 */
+private fun searchTerms(q: String): List<String> =
+    q.split(Regex("[\\s\u3000]+")).map { it.trim() }.filter { it.isNotEmpty() }
+
+/** 每个关键词都要在标题或正文里出现 */
+private fun matchesAll(c: Capture, terms: List<String>): Boolean {
+    val hay = listOfNotNull(c.summary, c.correctedText ?: c.finalText).joinToString("\n")
+    return terms.all { hay.contains(it, ignoreCase = true) }
+}
+
+/** 预览从第一个命中的词前面一点开始；命中就在开头附近时原样不动 */
+private fun snippetAround(text: String, terms: List<String>): String {
+    if (terms.isEmpty()) return text
+    val i = terms.mapNotNull { t -> text.indexOf(t, ignoreCase = true).takeIf { it >= 0 } }
+        .minOrNull() ?: return text
+    if (i < 40) return text
+    return "…" + text.substring(i - 12).trimStart()
+}
+
+/** 把命中的词标成主题色加粗 */
+private fun highlight(text: String, terms: List<String>, color: Color): AnnotatedString =
+    buildAnnotatedString {
+        append(text)
+        for (t in terms) {
+            var from = 0
+            while (true) {
+                val i = text.indexOf(t, from, ignoreCase = true)
+                if (i < 0) break
+                addStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold), i, i + t.length)
+                from = i + t.length
+            }
+        }
+    }
+
+@Composable
+private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    // 一打开就把光标放进去、弹键盘 —— 点了搜索还要再点一下输入框，多余
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        modifier = modifier.fillMaxWidth().focusRequester(focus),
+        placeholder = { Text("搜标题和正文，空格隔开多个词") },
+        leadingIcon = {
+            Icon(painterResource(R.drawable.ic_search), contentDescription = null,
+                modifier = Modifier.size(20.dp))
+        },
+        trailingIcon = if (value.isEmpty()) null else {
+            {
+                IconButton(onClick = { onChange("") }) {
+                    Icon(painterResource(R.drawable.ic_close), contentDescription = "清空",
+                        modifier = Modifier.size(18.dp))
+                }
+            }
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(12.dp),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        // 边打边筛，按「搜索」只是收起键盘、好看结果
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+    )
 }
 
 fun kindLabel(kind: String): String = when (kind) {
